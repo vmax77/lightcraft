@@ -110,11 +110,12 @@ pub struct PhotosFace {
 /// boxes and never one named or found in LightCraft.
 pub const FROM_PHOTOS: &str = "Apple Photos";
 
-/// Whether Photos' face height (`ZCENTERY`) counts from the photo's bottom edge. Unconfirmed: to
-/// be checked by eye on a Mac (`docs/apple-photos.md`), with [`FACE_SIZE_OF_LONG_SIDE`].
+/// Whether Photos' face height (`ZCENTERY`) counts from the photo's bottom edge. Checked by eye
+/// on a Mac (macOS 27.3, `docs/apple-photos.md`): the boxes sit on the faces, with
+/// [`FACE_SIZE_OF_LONG_SIDE`].
 const FACE_Y_FROM_BOTTOM: bool = true;
 /// Whether Photos' face size (`ZSIZE`) is a fraction of the photo's long side (else its short
-/// side). Unconfirmed, as [`FACE_Y_FROM_BOTTOM`].
+/// side). Checked by eye, as [`FACE_Y_FROM_BOTTOM`].
 const FACE_SIZE_OF_LONG_SIDE: bool = true;
 
 /// The face box of `face` on a photo of `width` × `height` (as shown, upright), normalized and

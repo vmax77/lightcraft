@@ -202,9 +202,7 @@ library's views too). They come from `ZPERSON` (`ZFULLNAME`, else `ZDISPLAYNAME`
 other) and `ZDETECTEDFACE` (`ZASSETFORFACE`, `ZPERSONFORFACE`, `ZCENTERX`, `ZCENTERY`, `ZSIZE`; hidden, trashed and
 invisible faces left out). Photos wins here too, for its own boxes only: they are marked as from Apple Photos, and a
 box named or found in LightCraft is never replaced. A photo showing an edit made in Photos gets the names but no
-boxes, since Photos places faces on the original, which the edit may have cropped. **Unconfirmed:** how Photos'
-face position maps to a box (height counted from the bottom, size as a fraction of the long side) has to be checked
-by eye on a Mac. When the photo's file becomes another version (Sync brings in an edit made in Photos, or a revert),
+boxes, since Photos places faces on the original, which the edit may have cropped. **Tested on a Mac** (macOS 27.3, packaged app, System Photo Library): Photos' boxes sit on the faces of the people named there, and the place names match what Photos shows (face position: height counted from the bottom, size as a fraction of the long side). When the photo's file becomes another version (Sync brings in an edit made in Photos, or a revert),
 the boxes from Photos go, as they were placed on the old file; boxes from LightCraft stay. As Photos wins, a box from
 Photos removed in LightCraft on a photo not copied yet comes back the next time the library is read. Faces are not
 filtered by Photos' detection type (`ZDETECTIONTYPE`, whose values are unverified), so a named pet probably comes in
