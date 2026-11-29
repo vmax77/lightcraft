@@ -61,6 +61,9 @@ pub struct PhotosBrowse {
     pub albums: Vec<PhotosAlbumRow>,
     /// The view's proxies.
     pub members: Vec<PhotoId>,
+    /// The Photos albums each shown photo is in ([`PhotosItem::albums`]); photos in none are left
+    /// out. Only what the last read said: not kept in the catalog.
+    pub albums_of: HashMap<PhotoId, Vec<String>>,
     /// Changes with every [`Session::show_photos`], so the view is worked out again.
     pub generation: u64,
 }
@@ -93,6 +96,9 @@ pub struct PhotosItem {
     pub favourite: bool,
     /// The named people Photos found in it (names and where their faces are).
     pub people: Vec<PhotosFace>,
+    /// The user albums it is in, each with the folders it is inside (`Trips / Harbour`), sorted
+    /// by name.
+    pub albums: Vec<String>,
 }
 
 /// A named person's face in a photo, as Photos stores it (`ZDETECTEDFACE`): the face's centre and
@@ -223,6 +229,7 @@ pub use native::{default_library, library_param, read_view};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -230,7 +237,12 @@ mod native {
 
     use super::{PhotosAlbumRow, PhotosItem, PhotosRead, PhotosView};
     use crate::EngineError;
-    use crate::apple_photos_library::{AlbumKind, AssetKind, Availability, PhotosAsset, PhotosLibrary, PhotosSource, SqliteSource};
+    use crate::apple_photos_library::{
+        AlbumKind, AssetKind, Availability, PhotosAlbum, PhotosAsset, PhotosError, PhotosLibrary, PhotosSource, SqliteSource,
+    };
+
+    /// Deepest folder nesting an album's path is built from ([`PhotosItem::albums`]).
+    const MAX_ALBUM_DEPTH: usize = 64;
 
     /// Assets read at a time.
     const PAGE: usize = 2000;
@@ -264,8 +276,14 @@ mod native {
         let lib = PhotosLibrary::at(library).map_err(other)?;
         let source = SqliteSource::open(&lib, cancel).map_err(other)?;
         let shown = |a: &PhotosAsset| !a.hidden && !a.trashed && (*view != PhotosView::Favourites || a.favourite);
+        let all_albums = source.albums().map_err(other)?;
+        let in_albums = albums_by_asset(&source, &all_albums).map_err(other)?;
         let mut items = Vec::new();
-        let mut take = |assets: Vec<PhotosAsset>| items.extend(assets.iter().filter(|a| shown(a)).map(item));
+        let mut take = |assets: Vec<PhotosAsset>| {
+            items.extend(
+                assets.iter().filter(|a| shown(a)).map(|a| PhotosItem { albums: in_albums.get(&a.uuid).cloned().unwrap_or_default(), ..item(a) }),
+            )
+        };
         match view {
             PhotosView::All | PhotosView::Favourites => {
                 for start in (0..source.asset_count()).step_by(PAGE) {
@@ -286,9 +304,7 @@ mod native {
                 }
             }
         }
-        let albums = source
-            .albums()
-            .map_err(other)?
+        let albums = all_albums
             .into_iter()
             .map(|a| PhotosAlbumRow { uuid: a.uuid, title: a.title, folder: a.kind == AlbumKind::Folder, parent: a.parent })
             .collect();
@@ -337,7 +353,40 @@ mod native {
             country: a.place.as_ref().and_then(|p| p.country.clone()).unwrap_or_default(),
             favourite: a.favourite,
             people: a.faces.clone(),
+            albums: Vec::new(),
         }
+    }
+
+    /// The albums each asset is in, by asset UUID: every user album's path (its folders' titles
+    /// and its own, `Trips / Harbour`), sorted by name. Folders are followed at most
+    /// [`MAX_ALBUM_DEPTH`] deep, so a parent loop in a damaged library ends.
+    fn albums_by_asset(source: &SqliteSource, albums: &[PhotosAlbum]) -> std::result::Result<HashMap<String, Vec<String>>, PhotosError> {
+        let by_uuid: HashMap<&str, &PhotosAlbum> = albums.iter().map(|a| (a.uuid.as_str(), a)).collect();
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for album in albums.iter().filter(|a| a.kind != AlbumKind::Folder) {
+            let Some(members) = source.album_assets(&album.uuid)? else { continue };
+            if members.is_empty() {
+                continue;
+            }
+            let mut names = vec![album.title.as_str()];
+            let mut parent = album.parent.as_deref();
+            while let Some(folder) = parent.and_then(|p| by_uuid.get(p)).filter(|_| names.len() <= MAX_ALBUM_DEPTH) {
+                names.push(folder.title.as_str());
+                parent = folder.parent.as_deref();
+            }
+            names.reverse();
+            let path = names.join(" / ");
+            for uuid in members {
+                let list = out.entry(uuid).or_default();
+                if !list.contains(&path) {
+                    list.push(path.clone());
+                }
+            }
+        }
+        for list in out.values_mut() {
+            list.sort_by_cached_key(|p| p.to_lowercase());
+        }
+        Ok(out)
     }
 }
 
@@ -397,11 +446,15 @@ impl Session {
         let now = (self.clock)();
         let mut ops = Vec::new();
         let mut members = Vec::with_capacity(read.items.len());
+        let mut albums_of: HashMap<PhotoId, Vec<String>> = HashMap::new();
         let mut seen = HashSet::new();
         let (mut added, mut updated) = (0usize, 0usize);
         for item in read.items.iter().filter(|i| seen.insert(i.uuid.as_str())) {
             if let Some(id) = copied.get(&item.uuid) {
                 members.push(*id);
+                if !item.albums.is_empty() {
+                    albums_of.insert(*id, item.albums.clone());
+                }
                 continue;
             }
             let source = Source::ApplePhotos { library: read.library.clone(), uuid: item.uuid.clone(), original: item.original.clone() };
@@ -427,6 +480,9 @@ impl Session {
                     }
                     updated += usize::from(changed);
                     members.push(*id);
+                    if !item.albums.is_empty() {
+                        albums_of.insert(*id, item.albums.clone());
+                    }
                 }
                 None => {
                     let id = self.catalog.alloc_photo_id();
@@ -439,6 +495,9 @@ impl Session {
                     ops.push(Op::AddPhoto { photo: Box::new(photo) });
                     added += 1;
                     members.push(id);
+                    if !item.albums.is_empty() {
+                        albums_of.insert(id, item.albums.clone());
+                    }
                 }
             }
         }
@@ -455,7 +514,8 @@ impl Session {
             self.media.forget(id);
         }
         let generation = self.photos_browse.as_ref().map_or(0, |b| b.generation.wrapping_add(1));
-        self.photos_browse = Some(PhotosBrowse { library: read.library.clone(), view: read.view.clone(), albums: read.albums, members, generation });
+        self.photos_browse =
+            Some(PhotosBrowse { library: read.library.clone(), view: read.view.clone(), albums: read.albums, members, albums_of, generation });
         self.source = LibrarySource::ApplePhotos;
         self.keep_active_in_view();
         let shown = self.visible().len();
@@ -467,6 +527,12 @@ impl Session {
             "updated": updated,
             "warnings": read.warnings,
         }))
+    }
+
+    /// The Apple Photos albums `id` is in, as the last read of the shown Photos library said
+    /// ([`PhotosItem::albums`]): empty for a photo not from it, or in no album.
+    pub fn photos_albums_of(&self, id: PhotoId) -> &[String] {
+        self.photos_browse.as_ref().and_then(|b| b.albums_of.get(&id)).map_or(&[], Vec::as_slice)
     }
 
     /// The filter of the [`LibrarySource::ApplePhotos`] view: the proxies of the view's assets.

@@ -163,6 +163,11 @@ pub fn specs() -> Vec<CommandSpec> {
             let ph = s.catalog.photo(id).ok_or_else(|| bad("photo.inspect", "no such photo"))?;
             let mut v = serde_json::to_value(ph.as_ref()).unwrap_or_default();
             v["albums"] = json!(s.catalog.albums_of(id).iter().map(|a| a.0).collect::<Vec<_>>());
+            // a photo from the Apple Photos library shown: the Photos albums it is in
+            let in_photos = s.photos_albums_of(id);
+            if !in_photos.is_empty() {
+                v["applePhotosAlbums"] = json!(in_photos);
+            }
             v["history"] = json!(ph.history.iter().map(|h| h.label.clone()).collect::<Vec<_>>());
             if let Some(st) = s.catalog.stack_of(id) {
                 v["stack"] = json!({

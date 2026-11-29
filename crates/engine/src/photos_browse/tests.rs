@@ -4,7 +4,7 @@ use lightcraft_catalog::Source;
 use serde_json::json;
 
 use super::*;
-use crate::apple_photos_library::fixture::{self, ALBUM, ASSET_A, ASSET_B, JUNE_2021, Layout, Library, Table, V, t};
+use crate::apple_photos_library::fixture::{self, ALBUM, ASSET_A, ASSET_B, JUNE_2021, Layout, Library, ROOT_ALBUM, Table, V, t};
 
 const ASSET_D: &str = "0A1B2C3D-0000-4000-8000-000000000004";
 const ASSET_E: &str = "0A1B2C3D-0000-4000-8000-000000000005";
@@ -457,4 +457,29 @@ fn a_proxy_carries_photos_people_as_keywords_and_face_boxes() {
     assert!(meta.regions.iter().all(|r| r.description.as_deref() != Some(FROM_PHOTOS)));
     assert!(meta.regions.contains(&own));
     assert!(meta.keywords.iter().any(|k| k == "Bo Example"));
+}
+
+#[test]
+fn a_photo_from_photos_says_which_of_its_albums_it_is_in() {
+    let mut tables = fixture::photos_tables(Layout::Photos6);
+    // A is in Harbour (inside the folder Trips) and, here, also in Family; D is in none
+    let join: &mut Table = tables.iter_mut().find(|t| t.name == "Z_35ASSETS").unwrap();
+    join.row(&[("Z_35ALBUMS", V::Int(43)), ("Z_3ASSETS", V::Int(1)), ("Z_FOK_3ASSETS", V::Int(2048))]);
+    let assets: &mut Table = tables.iter_mut().find(|t| t.name == "ZASSET").unwrap();
+    assets.row(&[("Z_PK", V::Int(4)), ("ZUUID", t(ASSET_D)), ("ZFILENAME", t(&format!("{ASSET_D}.jpg"))), ("ZDIRECTORY", t("0"))]);
+    let library = Library::new(&tables);
+    let mut s = Session::new();
+    show(&mut s, &library, json!({}));
+    let (a, d) = (proxy_of(&s, ASSET_A).id, proxy_of(&s, ASSET_D).id);
+    assert_eq!(s.photos_albums_of(a), ["Family", "Trips / Harbour"], "each with the folders it is inside, by name");
+    assert!(s.photos_albums_of(d).is_empty());
+    let r = s.execute("photo.inspect", &json!({"id": a.0})).unwrap();
+    assert_eq!(r["applePhotosAlbums"], json!(["Family", "Trips / Harbour"]));
+    assert!(s.execute("photo.inspect", &json!({"id": d.0})).unwrap().get("applePhotosAlbums").is_none());
+
+    // shown from an album, it still says all of them
+    show(&mut s, &library, json!({"album": ROOT_ALBUM}));
+    assert_eq!(s.photos_albums_of(a), ["Family", "Trips / Harbour"]);
+    // not kept in the catalog: they are what the last read of the library said
+    assert!(!serde_json::to_string(s.catalog.photo(a).unwrap()).unwrap().contains("Trips"));
 }

@@ -114,6 +114,15 @@ pub(super) fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 });
             }
         });
+        // a photo from the Apple Photos library shown: the Photos albums it is in (read only)
+        let in_photos = app.session.photos_albums_of(id);
+        if !in_photos.is_empty() {
+            ui.add_space(4.0);
+            small(ui, "Apple Photos Albums");
+            for album in in_photos {
+                ui.add(egui::Label::new(egui::RichText::new(album).size(12.0).color(t.text_label)).truncate());
+            }
+        }
         ui.add_space(4.0);
         small(ui, "Captured");
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -206,7 +206,9 @@ boxes, since Photos places faces on the original, which the edit may have croppe
 the boxes from Photos go, as they were placed on the old file; boxes from LightCraft stay. As Photos wins, a box from
 Photos removed in LightCraft on a photo not copied yet comes back the next time the library is read. Faces are not
 filtered by Photos' detection type (`ZDETECTIONTYPE`, whose values are unverified), so a named pet probably comes in
-as a face too. Not carried over yet: which albums a photo is in.
+as a face too. The Info panel lists the Photos albums a photo is in (**Apple Photos Albums**, each with the folders it is
+inside, such as `Trips / Harbour`), and `photo.inspect` gives them as `applePhotosAlbums`. They are what the last read
+of the library said, for the library shown; they are not kept in the catalog and don't become LightCraft albums.
 
 ## Saving an edit back to Photos
 

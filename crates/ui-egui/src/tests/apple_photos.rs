@@ -552,3 +552,42 @@ fn save_all_edits_saves_every_unsaved_edit_as_one_batch() {
     assert!(toast.contains("2 edits not saved") && toast.contains(why), "both in one batch: {toast}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Info panel of a photo from Photos lists the Photos albums it is in; a photo in none, and
+/// the library's own photos, show no such row.
+#[test]
+fn the_info_panel_lists_the_photos_albums_a_photo_is_in() {
+    let mut h = Headless::new(LightcraftApp::new(lightcraft_engine::Session::new(), Services::default()), [1400.0, 1000.0], 1.0);
+    let item = |uuid: &str, albums: &[&str]| PhotosItem {
+        uuid: uuid.into(),
+        file_name: format!("{uuid}.JPG"),
+        format: "JPG".into(),
+        width: 30,
+        height: 20,
+        albums: albums.iter().map(|a| a.to_string()).collect(),
+        ..Default::default()
+    };
+    let read = PhotosRead {
+        library: "/nowhere/Test.photoslibrary".into(),
+        view: PhotosView::All,
+        items: vec![item("A1", &["Family", "Trips / Harbour"]), item("B2", &[])],
+        albums: Vec::new(),
+        warnings: Vec::new(),
+    };
+    h.app.session.show_photos(read).unwrap();
+    let id_of = |h: &Headless, uuid: &str| {
+        h.app.session.catalog.photos().find(|p| matches!(&p.source, lightcraft_catalog::Source::ApplePhotos { uuid: u, .. } if u == uuid)).unwrap().id
+    };
+    let (a1, b2) = (id_of(&h, "A1"), id_of(&h, "B2"));
+    h.app.session.execute("library.select", &json!({"ids": [a1.0]})).unwrap();
+    h.request("ui.set", json!({"view": "detail"}), T);
+    h.app.ui.right = crate::state::RightPanel::Info;
+    h.settle(SETTLE);
+    let text = h.painted_text();
+    for want in ["Apple Photos Albums", "Family", "Trips / Harbour"] {
+        assert!(text.iter().any(|t| t == want), "{want} not shown: {text:?}");
+    }
+    h.app.session.execute("library.select", &json!({"ids": [b2.0]})).unwrap();
+    h.settle(SETTLE);
+    assert!(!h.painted_text().iter().any(|t| t == "Apple Photos Albums"), "a photo in no album has no such row");
+}
