@@ -38,20 +38,26 @@ fn names_and_paths_are_arguments_never_script() {
         "日本の写真 📷 Ünïcödé",
         "'single' & \"double\" » «",
     ];
-    let base = osascript_args("", &["/tmp/a.jpg".into()]);
+    let base = osascript_args(&"".into(), &["/tmp/a.jpg".into()]);
     for album in hostile {
         let paths = vec!["/tmp/with \"quotes\".jpg".to_string(), "/tmp/new\nline/é\\x.jpg".to_string(), format!("/tmp/-{album}.jpg")];
-        let args = osascript_args(album, &paths);
+        let args = osascript_args(&Album::with_id(album, album), &paths);
         // the script is the same whatever the input…
         assert_eq!(script_of(&args), script_of(&base));
         assert!(script_of(&args).chunks(2).all(|c| c[0] == "-e" && SCRIPT.lines().any(|l| l == c[1])));
         // …and the input follows the marker as whole arguments, unchanged
         let at = args.iter().position(|a| a == MARKER).unwrap();
         assert_eq!(&args[at + 1], album);
-        assert_eq!(&args[at + 2..], &paths[..]);
+        assert_eq!(&args[at + 2], album);
+        assert_eq!(&args[at + 3..], &paths[..]);
     }
     // the script reads them from argv only
-    assert!(SCRIPT.starts_with("on run argv") && SCRIPT.contains("item 2 of argv") && SCRIPT.contains("item i of argv"));
+    assert!(
+        SCRIPT.starts_with("on run argv")
+            && SCRIPT.contains("item 2 of argv")
+            && SCRIPT.contains("item 3 of argv")
+            && SCRIPT.contains("item i of argv")
+    );
     assert!(!SCRIPT.contains("do shell script"));
     // it imports into the album (made when missing) without skipping Photos' duplicate check
     assert!(SCRIPT.contains("make new album named albumName"));
@@ -73,8 +79,58 @@ fn the_album_is_a_single_top_level_one() {
     assert!(filter.contains(&format!(
         "if (count of topLevel) > 1 then error \"LightCraft: several top-level albums have this name\" number {AMBIGUOUS_ALBUM}"
     )));
-    let m = explain(&failed(&format!("execution error: LightCraft: several top-level albums have this name ({AMBIGUOUS_ALBUM})")), "Trip");
+    let m = explain(&failed(&format!("execution error: LightCraft: several top-level albums have this name ({AMBIGUOUS_ALBUM})")), &"Trip".into());
     assert!(m.contains("More than one album at the top level of Photos is named “Trip”") && m.contains("nothing was added"), "{m}");
+}
+
+/// An album picked by its Photos id (issue #1622) is that album wherever it is: inside folders,
+/// or one of several of the same name. The script never looks it up by name or makes one, and an
+/// id no album has adds nothing, with a message that says to pick it again.
+#[test]
+fn an_album_picked_by_id_is_used_wherever_it_is() {
+    let by_id = SCRIPT.find("if albumId is not \"\" then").unwrap();
+    let by_name = SCRIPT.find("else if albumName is not \"\" then").unwrap();
+    let make = SCRIPT.find("make new album named albumName").unwrap();
+    assert!(by_id < by_name && by_name < make, "the name lookup and the new album are only for no id");
+    let lookup = &SCRIPT[by_id..by_name];
+    assert!(lookup.contains("set targetAlbum to album id albumId") && lookup.contains("set foundId to id of targetAlbum"), "{lookup}");
+    // a missing id raises an error in Photos, a folder's gives an object with no id: both refused
+    assert!(lookup.contains("{-1728, -1719, -10000} does not contain errNum then error errText number errNum"), "{lookup}");
+    assert!(lookup.contains(&format!("if foundId is missing value then error \"LightCraft: no album has this id\" number {ALBUM_GONE}")));
+    assert!(lookup.contains(&format!("if foundId does not start with albumId then error \"LightCraft: no album has this id\" number {ALBUM_GONE}")));
+    assert!(SCRIPT.contains("set intoAlbum to (albumName is not \"\" or albumId is not \"\")") && SCRIPT.contains("if not intoAlbum then"));
+
+    let dir = std::env::temp_dir().join(format!("lc-photos-by-id-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = vec![dir.join("a.jpg").to_string_lossy().to_string()];
+    std::fs::write(&paths[0], b"x").unwrap();
+    let (runner, calls) = fake(ok("ID-1/L0/001\n"));
+    let album = Album::with_id(" Trips / Harbour ", " 6A1F0C2E-0000-4000-8000-00000000A1B2 ");
+    let got = import(&runner, &paths, &album).unwrap();
+    assert_eq!((got.album.as_deref(), got.album_id.as_deref()), (Some("Trips / Harbour"), Some("6A1F0C2E-0000-4000-8000-00000000A1B2")));
+    assert_eq!(got.to_json()["albumId"], "6A1F0C2E-0000-4000-8000-00000000A1B2");
+    let args = calls.lock().unwrap()[0].clone();
+    let at = args.iter().position(|a| a == MARKER).unwrap();
+    assert_eq!(&args[at + 1..at + 3], ["Trips / Harbour", "6A1F0C2E-0000-4000-8000-00000000A1B2"]);
+    // the job shows it too
+    let imports = Imports::default();
+    let job = import_job(&runner, &imports, paths.clone(), &album, false, None).unwrap();
+    assert_eq!(
+        (job.json()["album"].as_str(), job.json()["albumId"].as_str()),
+        (Some("Trips / Harbour"), Some("6A1F0C2E-0000-4000-8000-00000000A1B2"))
+    );
+    // an id with no name is shown as the id
+    assert_eq!(import(&runner, &paths, &Album::with_id("", "ABC-1")).unwrap().album.as_deref(), Some("ABC-1"));
+    // only characters Photos' ids have, and not too long
+    for bad in ["A\"B", "A B", "A\nB", "A\0B", "../A", &"A".repeat(MAX_ALBUM_ID + 1)] {
+        let e = import(&runner, &paths, &Album::with_id("x", bad)).unwrap_err();
+        assert!(e.contains("not a Photos album id"), "{bad:?}: {e}");
+    }
+    assert!(Album::with_id("x", "ABC-1/L0/040").checked().is_ok());
+    // gone (deleted, a folder's, another library's): nothing added, and what to do
+    let m = explain(&failed(&format!("execution error: LightCraft: no album has this id ({ALBUM_GONE})")), &album.checked().unwrap());
+    assert!(m.contains("The album “Trips / Harbour” isn't in the library Photos has open") && m.contains("Pick the album again"), "{m}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -87,7 +143,7 @@ fn ids_are_one_per_line() {
 #[test]
 fn errors_say_what_to_do() {
     let says = |stderr: &str, part: &str| {
-        let m = explain(&failed(stderr), "Trip");
+        let m = explain(&failed(stderr), &"Trip".into());
         assert!(m.contains(part), "{stderr:?}: {m}");
     };
     says("146:180: execution error: Not authorized to send Apple events to Photos. (-1743)", "System Settings › Privacy & Security › Automation");
@@ -98,13 +154,13 @@ fn errors_say_what_to_do() {
     says("execution error: Photos got an error: AppleEvent timed out. (-1712)", "didn't answer in time");
     says("execution error: File not found (-43)", "couldn't find a file");
     says("execution error: Photos got an error: Something odd happened. (-2700)", "Something odd happened");
-    assert!(explain(&Output { status: Some(3), ..Default::default() }, "").contains("exited with 3"));
-    assert!(explain(&Output { status: None, ..Default::default() }, "").contains("stopped"));
+    assert!(explain(&Output { status: Some(3), ..Default::default() }, &"".into()).contains("exited with 3"));
+    assert!(explain(&Output { status: None, ..Default::default() }, &"".into()).contains("stopped"));
     assert!(explain_run_error(&RunError::NoPhotos).contains("couldn't be found"));
     assert!(explain_run_error(&RunError::Spawn("denied".into())).contains("denied"));
     assert!(explain_run_error(&RunError::Timeout(Duration::from_secs(65))).contains("65 s"));
     // a stray parenthesis is not an error number
-    assert!(explain(&failed("execution error: (not a number)"), "").contains("not a number"));
+    assert!(explain(&failed("execution error: (not a number)"), &"".into()).contains("not a number"));
 }
 
 fn files(tag: &str, n: usize) -> (std::path::PathBuf, Vec<String>) {
@@ -125,24 +181,27 @@ fn files(tag: &str, n: usize) -> (std::path::PathBuf, Vec<String>) {
 fn an_import_passes_the_files_and_returns_the_ids() {
     let (dir, paths) = files("import", 2);
     let (runner, calls) = fake(ok("ID-1/L0/001\nID-2/L0/001\n"));
-    let got = import(&runner, &paths, "  Trip “2026”  ").unwrap();
-    assert_eq!(got, Imported { ids: vec!["ID-1/L0/001".into(), "ID-2/L0/001".into()], requested: 2, album: Some("Trip “2026”".into()) });
+    let got = import(&runner, &paths, &"  Trip “2026”  ".into()).unwrap();
+    assert_eq!(
+        got,
+        Imported { ids: vec!["ID-1/L0/001".into(), "ID-2/L0/001".into()], requested: 2, album: Some("Trip “2026”".into()), album_id: None }
+    );
     assert_eq!(got.warning(), None);
     let args = calls.lock().unwrap()[0].clone();
     let at = args.iter().position(|a| a == MARKER).unwrap();
-    assert_eq!(&args[at + 1..], &[vec!["Trip “2026”".to_string()], paths.clone()].concat()[..]);
+    assert_eq!(&args[at + 1..], &[vec!["Trip “2026”".to_string(), String::new()], paths.clone()].concat()[..]);
     // fewer back than asked: a partial import, said so
     let (runner, _) = fake(ok("ID-1/L0/001\n"));
-    let got = import(&runner, &paths, "").unwrap();
+    let got = import(&runner, &paths, &"".into()).unwrap();
     assert_eq!((got.ids.len(), got.album.clone()), (1, None));
     assert!(got.warning().unwrap().contains("1 of 2"));
     assert_eq!(got.to_json()["warning"], json!(got.warning().unwrap()));
     // a failed run is the mapped message
     let (runner, _) = fake(Ok(failed("execution error: Not authorized to send Apple events to Photos. (-1743)")));
-    assert!(import(&runner, &paths, "x").unwrap_err().contains("Automation"));
+    assert!(import(&runner, &paths, &"x".into()).unwrap_err().contains("Automation"));
     // a timeout names the request's limit
     let (runner, _) = fake(Err(RunError::Timeout(Duration::from_secs(70))));
-    assert!(import(&runner, &paths, "x").unwrap_err().contains(&format!("{} s", timeout_for(2).as_secs())));
+    assert!(import(&runner, &paths, &"x".into()).unwrap_err().contains(&format!("{} s", timeout_for(2).as_secs())));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -155,11 +214,11 @@ fn big_imports_run_in_batches_within_the_argument_limit() {
     let runs = Arc::new(Mutex::new(Vec::<(usize, usize, Duration)>::new()));
     let r = runs.clone();
     let runner: Runner = Arc::new(move |args: &[String], limit| {
-        let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 2;
+        let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 3;
         r.lock().unwrap().push((files, args.iter().map(|a| a.len() + 1).sum(), limit));
         Ok(Output { status: Some(0), stdout: (0..files).map(|i| format!("ID-{i}\n")).collect(), stderr: String::new() })
     });
-    let got = execute(&runner, &paths, "Big").unwrap();
+    let got = execute(&runner, &paths, &"Big".into()).unwrap();
     assert_eq!((got.ids.len(), got.requested, got.warning()), (10_000, 10_000, None));
     let runs = runs.lock().unwrap().clone();
     assert_eq!(runs.len(), 10_000 / BATCH);
@@ -175,13 +234,13 @@ fn big_imports_run_in_batches_within_the_argument_limit() {
     let runner: Runner = Arc::new(move |args: &[String], _| {
         let mut n = c.lock().unwrap();
         *n += 1;
-        let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 2;
+        let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 3;
         if *n == 2 {
             return Ok(failed("execution error: Photos got an error: User canceled. (-128)"));
         }
         Ok(Output { status: Some(0), stdout: (0..files).map(|i| format!("ID-{i}\n")).collect(), stderr: String::new() })
     });
-    let e = execute(&runner, &paths[..450], "Big").unwrap_err();
+    let e = execute(&runner, &paths[..450], &"Big".into()).unwrap_err();
     assert!(e.contains("cancelled") && e.contains("200 of the 450 files"), "{e}");
     assert_eq!(*calls.lock().unwrap(), 2, "nothing more is sent after a failed batch");
 
@@ -191,10 +250,10 @@ fn big_imports_run_in_batches_within_the_argument_limit() {
     let runner: Runner = Arc::new(move |args: &[String], limit| {
         l.lock().unwrap().push(limit);
         std::thread::sleep(Duration::from_millis(300));
-        let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 2;
+        let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 3;
         Ok(Output { status: Some(0), stdout: (0..files).map(|i| format!("ID-{i}\n")).collect(), stderr: String::new() })
     });
-    execute(&runner, &paths[..450], "Big").unwrap();
+    execute(&runner, &paths[..450], &"Big".into()).unwrap();
     let limits = limits.lock().unwrap().clone();
     assert_eq!(limits.len(), 3);
     let whole = timeout_for(450);
@@ -206,11 +265,11 @@ fn big_imports_run_in_batches_within_the_argument_limit() {
 fn bad_requests_never_reach_osascript() {
     let (dir, paths) = files("bad", 1);
     let (runner, calls) = fake(ok(""));
-    assert!(import(&runner, &[], "").unwrap_err().contains("no files"));
-    assert!(import(&runner, &["relative/a.jpg".into()], "").unwrap_err().contains("absolute"));
-    assert!(import(&runner, &[format!("{}/missing.jpg", dir.display())], "").unwrap_err().contains("no such file"));
-    assert!(import(&runner, &[format!("{}/a\0b.jpg", dir.display())], "").unwrap_err().contains("NUL"));
-    assert!(import(&runner, &paths, "a\0b").unwrap_err().contains("NUL"));
+    assert!(import(&runner, &[], &"".into()).unwrap_err().contains("no files"));
+    assert!(import(&runner, &["relative/a.jpg".into()], &"".into()).unwrap_err().contains("absolute"));
+    assert!(import(&runner, &[format!("{}/missing.jpg", dir.display())], &"".into()).unwrap_err().contains("no such file"));
+    assert!(import(&runner, &[format!("{}/a\0b.jpg", dir.display())], &"".into()).unwrap_err().contains("NUL"));
+    assert!(import(&runner, &paths, &"a\0b".into()).unwrap_err().contains("NUL"));
     assert!(calls.lock().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -226,17 +285,17 @@ fn after_an_export_the_written_files_are_added() {
     ];
     let (runner, calls) = fake(ok("A/L0/001\nB/L0/001"));
     let imports = Imports::default();
-    let out = imports.reserve(runner.clone(), " Album ").unwrap().run(&exported, false);
+    let out = imports.reserve(runner.clone(), &" Album ".into()).unwrap().run(&exported, false);
     assert_eq!(out["imported"], 2);
     assert_eq!(out["album"], "Album");
     assert_eq!((out["job"].as_u64(), out["running"].as_bool()), (Some(1), Some(false)));
     let args = calls.lock().unwrap()[0].clone();
     assert_eq!(&args[args.len() - 2..], &paths[..], "only the files written, in order");
     // nothing written, or cancelled: Photos isn't asked, and the slot is free again
-    let out = imports.reserve(runner.clone(), "").unwrap().run(&[json!({"skipped": "x"})], false);
+    let out = imports.reserve(runner.clone(), &"".into()).unwrap().run(&[json!({"skipped": "x"})], false);
     assert!(out["skipped"].as_str().unwrap().contains("wrote no files"), "{out}");
     assert_eq!(out.get("cancelled"), None, "{out}");
-    let out = imports.reserve(runner.clone(), "").unwrap().run(&exported, true);
+    let out = imports.reserve(runner.clone(), &"".into()).unwrap().run(&exported, true);
     assert!(out["skipped"].as_str().unwrap().contains("cancelled"), "{out}");
     assert_eq!(out["cancelled"], true, "the app decides on the flag, not on the words: {out}");
     assert_eq!(calls.lock().unwrap().len(), 1);
@@ -252,29 +311,29 @@ fn an_export_reserves_the_import_before_writing() {
     let (dir, paths) = files("reserve", 1);
     let (runner, calls) = fake(ok("A\n"));
     let imports = Imports::default();
-    let reserved = imports.reserve(runner.clone(), "Trip").unwrap();
+    let reserved = imports.reserve(runner.clone(), &"Trip".into()).unwrap();
     assert_eq!(reserved.job().map(|j| j.json()), Some(json!({"job": 1, "running": true, "exporting": true, "requested": 0, "album": "Trip"})));
     // while the export writes: other imports and exports are refused, naming it
-    let e = import_job(&runner, &imports, paths.clone(), "", false, None).unwrap_err();
+    let e = import_job(&runner, &imports, paths.clone(), &"".into(), false, None).unwrap_err();
     assert!(e.contains("An export is about to add its files to Apple Photos (import 1)"), "{e}");
-    assert!(imports.reserve(runner.clone(), "").err().unwrap().contains("(import 1)"));
+    assert!(imports.reserve(runner.clone(), &"".into()).err().unwrap().contains("(import 1)"));
     assert!(calls.lock().unwrap().is_empty());
     // the export hands over its files: they are imported under its job
     let out = reserved.run(&[json!({"path": paths[0]})], false);
     assert_eq!((out["job"].as_u64(), out["imported"].as_u64(), out.get("exporting")), (Some(1), Some(1), None), "{out}");
     // an export that fails or never runs (its reservation dropped) frees the slot
-    let dropped = imports.reserve(runner.clone(), "").unwrap();
+    let dropped = imports.reserve(runner.clone(), &"".into()).unwrap();
     let id = dropped.job().unwrap().id;
     drop(dropped);
     let j = imports.get(id).unwrap();
     assert!(j.finished() && !j.take_announcement(), "skipped quietly");
     assert!(j.json()["skipped"].as_str().unwrap().contains("ended before writing"));
     // a file the export reported but that is gone: Photos isn't asked, the slot is freed
-    let out = imports.reserve(runner.clone(), "").unwrap().run(&[json!({"path": format!("{}/gone.jpg", dir.display())})], false);
+    let out = imports.reserve(runner.clone(), &"".into()).unwrap().run(&[json!({"path": format!("{}/gone.jpg", dir.display())})], false);
     assert!(out["error"].as_str().unwrap().contains("no such file"), "{out}");
     assert_eq!(calls.lock().unwrap().len(), 1);
     assert!(imports.running().is_none());
-    assert_eq!(import_job(&runner, &imports, paths, "", false, None).unwrap().id, 4);
+    assert_eq!(import_job(&runner, &imports, paths, &"".into(), false, None).unwrap().id, 4);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -288,11 +347,11 @@ fn a_panicking_runner_frees_the_slot() {
     let imports = Imports::default();
     let stopped = |j: &ImportJob| j.json()["error"].as_str().is_some_and(|e| e.contains("stopped unexpectedly"));
     // waiting here
-    let job = import_job(&panicky, &imports, paths.clone(), "", false, None).unwrap();
+    let job = import_job(&panicky, &imports, paths.clone(), &"".into(), false, None).unwrap();
     assert!(job.finished() && stopped(&job), "{}", job.json());
     assert!(imports.running().is_none());
     // on a worker
-    let job = import_job(&panicky, &imports, paths.clone(), "", true, None).unwrap();
+    let job = import_job(&panicky, &imports, paths.clone(), &"".into(), true, None).unwrap();
     let t0 = std::time::Instant::now();
     while !job.finished() {
         assert!(t0.elapsed() < Duration::from_secs(20));
@@ -300,10 +359,10 @@ fn a_panicking_runner_frees_the_slot() {
     }
     assert!(stopped(&job), "{}", job.json());
     // an export's reservation, waiting and not
-    let out = imports.reserve(panicky.clone(), "").unwrap().run(&[json!({"path": paths[0]})], false);
+    let out = imports.reserve(panicky.clone(), &"".into()).unwrap().run(&[json!({"path": paths[0]})], false);
     assert!(out["error"].as_str().unwrap().contains("stopped unexpectedly"), "{out}");
     assert!(imports.running().is_none());
-    let started = imports.reserve(panicky, "").unwrap().start(&[json!({"path": paths[0]})]);
+    let started = imports.reserve(panicky, &"".into()).unwrap().start(&[json!({"path": paths[0]})]);
     let job = imports.get(started["job"].as_u64().unwrap()).unwrap();
     while !job.finished() {
         assert!(t0.elapsed() < Duration::from_secs(20));
@@ -311,7 +370,7 @@ fn a_panicking_runner_frees_the_slot() {
     }
     assert!(stopped(&job));
     // the slot is free: the next import runs
-    assert_eq!(import_job(&good, &imports, paths, "", false, None).unwrap().json()["imported"], 1);
+    assert_eq!(import_job(&good, &imports, paths, &"".into(), false, None).unwrap().json()["imported"], 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -321,7 +380,7 @@ fn waiting_for_idle_outlasts_a_running_import() {
     let (dir, paths) = files("idle", 1);
     let (runner, go) = delayed();
     let imports = Imports::default();
-    let job = import_job(&runner, &imports, paths, "", true, None).unwrap();
+    let job = import_job(&runner, &imports, paths, &"".into(), true, None).unwrap();
     assert!(!job.finished());
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(200));
@@ -352,14 +411,14 @@ fn shutdown_follows_an_export_into_its_import() {
     let taking = |ms: u64| -> Runner {
         Arc::new(move |args: &[String], _| {
             std::thread::sleep(Duration::from_millis(ms));
-            let n = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 2;
+            let n = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 3;
             Ok(Output { status: Some(0), stdout: "ID\n".repeat(n), stderr: String::new() })
         })
     };
     let imports = Imports::default();
     // the export is still writing when the wait begins; Photos then takes 1 s, past the write
     // allowance but inside the import's own limit
-    let reserved = imports.reserve(taking(1000), "").unwrap();
+    let reserved = imports.reserve(taking(1000), &"".into()).unwrap();
     let written: Vec<Value> = paths.iter().map(|p| json!({"path": p})).collect();
     let exporter = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(150));
@@ -370,7 +429,7 @@ fn shutdown_follows_an_export_into_its_import() {
     assert!(t0.elapsed() >= Duration::from_millis(1000), "{:?}", t0.elapsed());
     assert_eq!(exporter.join().unwrap()["imported"], 2);
     // an import past its own limit is given up on at its deadline (not the cap)
-    let job = import_job(&taking(3000), &imports, paths.clone(), "", true, None).unwrap();
+    let job = import_job(&taking(3000), &imports, paths.clone(), &"".into(), true, None).unwrap();
     let t0 = std::time::Instant::now();
     assert!(!imports.wait_idle_within(limits));
     let waited = t0.elapsed();
@@ -379,7 +438,7 @@ fn shutdown_follows_an_export_into_its_import() {
         std::thread::sleep(Duration::from_millis(20));
     }
     // an export that never hands its files over: the write allowance, then it's left
-    let held = imports.reserve(taking(0), "").unwrap();
+    let held = imports.reserve(taking(0), &"".into()).unwrap();
     let t0 = std::time::Instant::now();
     assert!(!imports.wait_idle_within(limits));
     let waited = t0.elapsed();
@@ -387,7 +446,7 @@ fn shutdown_follows_an_export_into_its_import() {
     drop(held);
     assert!(imports.wait_idle_within(limits));
     // and the cap holds over everything
-    let job = import_job(&taking(1000), &imports, paths, "", true, None).unwrap();
+    let job = import_job(&taking(1000), &imports, paths, &"".into(), true, None).unwrap();
     let t0 = std::time::Instant::now();
     assert!(!imports.wait_idle_within(WaitLimits { cap: Duration::from_millis(200), ..limits }));
     assert!(t0.elapsed() < Duration::from_millis(900));
@@ -404,7 +463,7 @@ fn delayed() -> (Runner, std::sync::mpsc::Sender<()>) {
     let wait = Mutex::new(wait);
     let r: Runner = Arc::new(move |args: &[String], _| {
         let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(20));
-        let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 2;
+        let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 3;
         Ok(Output { status: Some(0), stdout: (0..files).map(|i| format!("ID-{i}\n")).collect(), stderr: String::new() })
     });
     (r, go)
@@ -418,13 +477,13 @@ fn a_slow_import_runs_as_a_job_and_refuses_a_second_one() {
     let (runner, go) = delayed();
     let imports = Imports::default();
     let t0 = std::time::Instant::now();
-    let job = import_job(&runner, &imports, paths.clone(), " Trip ", true, None).unwrap();
+    let job = import_job(&runner, &imports, paths.clone(), &" Trip ".into(), true, None).unwrap();
     assert!(t0.elapsed() < Duration::from_secs(5), "the caller doesn't wait for Photos");
     assert_eq!(job.json(), json!({"job": 1, "running": true, "requested": 2, "album": "Trip"}));
     assert_eq!(imports.running().map(|j| j.id), Some(1));
-    let e = import_job(&runner, &imports, paths.clone(), "", true, None).unwrap_err();
+    let e = import_job(&runner, &imports, paths.clone(), &"".into(), true, None).unwrap_err();
     assert!(e.contains("still adding 2 file(s) from an earlier request (import 1)"), "{e}");
-    let e = imports.reserve(runner.clone(), "").err().unwrap();
+    let e = imports.reserve(runner.clone(), &"".into()).err().unwrap();
     assert!(e.contains("still adding"), "{e}");
     go.send(()).unwrap();
     while !job.finished() {
@@ -436,7 +495,7 @@ fn a_slow_import_runs_as_a_job_and_refuses_a_second_one() {
     assert_eq!((done["running"].as_bool(), done["imported"].as_u64(), done["album"].as_str()), (Some(false), Some(2), Some("Trip")), "{done}");
     // finished: the next one may start; a failed one says why
     let (fails, _) = fake(Err(RunError::Spawn("denied".into())));
-    let job = import_job(&fails, &imports, paths, "", false, None).unwrap();
+    let job = import_job(&fails, &imports, paths, &"".into(), false, None).unwrap();
     assert_eq!(job.id, 2);
     assert!(job.json()["error"].as_str().unwrap().contains("denied"));
     assert!(imports.running().is_none() && imports.latest().is_some_and(|j| j.id == 2));
@@ -449,7 +508,7 @@ fn a_session_remembers_its_last_imports() {
     let (runner, _) = fake(ok("A\n"));
     let imports = Imports::default();
     for _ in 0..KEPT_JOBS + 3 {
-        import_job(&runner, &imports, paths.clone(), "", false, None).unwrap();
+        import_job(&runner, &imports, paths.clone(), &"".into(), false, None).unwrap();
     }
     let all = imports.all();
     assert_eq!(all.len(), KEPT_JOBS);
@@ -473,7 +532,7 @@ fn imports_of_their_own_show_in_the_activity_stack() {
     let runner: Runner = Arc::new(move |args: &[String], _| {
         rows.lock().unwrap().push(a.list());
         let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(20));
-        let n = args.len() - args.iter().position(|x| x == MARKER).unwrap() - 2;
+        let n = args.len() - args.iter().position(|x| x == MARKER).unwrap() - 3;
         Ok(Output { status: Some(0), stdout: "ID\n".repeat(n), stderr: String::new() })
     });
     let imports = Imports::default();
@@ -486,7 +545,7 @@ fn imports_of_their_own_show_in_the_activity_stack() {
     };
     // waiting for Photos here
     go.send(()).unwrap();
-    let job = import_job(&runner, &imports, paths.clone(), "Trip", false, Some(&activity)).unwrap();
+    let job = import_job(&runner, &imports, paths.clone(), &"Trip".into(), false, Some(&activity)).unwrap();
     assert_eq!(job.json()["imported"], 2);
     assert!(activity.list().is_empty(), "the row goes when Photos is done");
     let during = seen.lock().unwrap().last().cloned().unwrap();
@@ -494,17 +553,17 @@ fn imports_of_their_own_show_in_the_activity_stack() {
     assert_eq!((during[0].kind, during[0].label.as_str(), during[0].detail.as_str()), (ACTIVITY_KIND, ACTIVITY_LABEL, "Trip"));
     assert_eq!((during[0].cancellable, during[0].total), (false, 0), "no ✕ and no count");
     // on a worker thread: the row stays while Photos works, and goes once the import ends
-    let job = import_job(&runner, &imports, paths.clone(), "", true, Some(&activity)).unwrap();
+    let job = import_job(&runner, &imports, paths.clone(), &"".into(), true, Some(&activity)).unwrap();
     assert_eq!(activity.list().first().map(|r| r.kind), Some(ACTIVITY_KIND));
     go.send(()).unwrap();
     ended(&job);
     // an export's own import: the export's row covers it
     let exported: Vec<Value> = paths.iter().map(|p| json!({"path": p})).collect();
     go.send(()).unwrap();
-    imports.reserve(runner.clone(), "").unwrap().shown_in(activity.clone()).run(&exported, false);
+    imports.reserve(runner.clone(), &"".into()).unwrap().shown_in(activity.clone()).run(&exported, false);
     assert!(seen.lock().unwrap().last().unwrap().is_empty(), "no row of its own while the export's worker waits");
     // ...unless it is left running on its own once the export is done
-    let started = imports.reserve(runner.clone(), "").unwrap().shown_in(activity.clone()).start(&exported);
+    let started = imports.reserve(runner.clone(), &"".into()).unwrap().shown_in(activity.clone()).start(&exported);
     assert_eq!(started["running"], true);
     assert_eq!(activity.list().first().map(|r| r.kind), Some(ACTIVITY_KIND));
     go.send(()).unwrap();

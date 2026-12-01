@@ -1189,6 +1189,17 @@ fn assert_export_options_round_trip() {
         assert!(ExportOptions::from_json(&on.to_json()).add_to_photos);
     }
     assert_eq!(ExportOptions::from_json(&json!({"photosAlbum": "  Trip  "})).photos_album, "Trip");
+    // ...or an album picked by its Photos id (issue #1622), kept with the settings
+    assert!(err(json!({"photosAlbumId": 3})).contains("`photosAlbumId` must be a string"));
+    assert!(err(json!({"photosAlbumId": "x\" & y"})).contains("not a Photos album id"));
+    let picked = ExportOptions {
+        photos_album: "Trips / Harbour".into(),
+        photos_album_id: "6A1F0C2E-0000-4000-8000-00000000A1B2".into(),
+        ..Default::default()
+    };
+    assert_eq!(picked.to_json()["photosAlbumId"], "6A1F0C2E-0000-4000-8000-00000000A1B2");
+    assert_eq!(ExportOptions::from_params(&picked.to_json()).unwrap(), picked);
+    assert_eq!(ExportOptions::from_json(&json!({"photosAlbumId": " ABC-1 "})).photos_album_id, "ABC-1");
     assert_eq!(ExportOptions::from_params(&ExportOptions::default().to_json()).unwrap(), ExportOptions::default());
     // null is "not given", as a dropped key is
     ExportOptions::from_params(&json!({"quality": 92, "longEdge": null, "watermark": null})).unwrap();

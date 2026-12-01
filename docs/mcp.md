@@ -328,11 +328,12 @@ lightcraft-cli calibrate --max 300 ~/Pictures/2026   # camera colour profiles (d
 
 `app.export` (MCP `export` tool, `lightcraft-cli run`, the desktop app) takes `addToPhotos: true` and
 `photosAlbum` to hand the files it wrote to Apple Photos, into that album (a top-level album of exactly that
-name, made when missing). The result's `applePhotos` is the import job: `{job, running, requested, album}`
+name, made when missing), or with `photosAlbumId` (an album's `uuid` from `applePhotos.albums`) into that album
+wherever it is, inside folders too. The result's `applePhotos` is the import job: `{job, running, requested, album}`
 plus `{imported, ids, warning?}`, `{error}` or `{skipped}` (with `cancelled: true` when the export was cancelled) once Photos is done; the files are written either
 way. Headless (this server, `lightcraft-cli`) waits for Photos by default; the desktop app (connect mode)
 answers with the running job and `export.photosImports {job}` gives the outcome. `export.addToPhotos {paths,
-album?, wait?}` does the same for files already on disk (`wait` defaults to true headless, false in the desktop
+album?, albumId?, wait?}` does the same for files already on disk (`wait` defaults to true headless, false in the desktop
 app, which refuses `wait: true`; with `wait: false` headless, the server waits for the import before it exits at end of input). One import
 runs at a time, and an export adding to Photos reserves it before it writes: another is refused, naming the
 job in the way. On other platforms `addToPhotos: true` is refused before anything is written, and

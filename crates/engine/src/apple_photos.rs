@@ -30,24 +30,43 @@ use serde_json::{Value, json};
 
 use crate::activity::{Activity, Cancel, TaskGuard};
 
-/// Run by osascript with `argv` = [`MARKER`], the album name (empty: none), then the files' POSIX
-/// paths. Prints the imported media items' ids, one per line.
+/// Run by osascript with `argv` = [`MARKER`], the album name (empty: none), the album's Photos id
+/// (empty: none), then the files' POSIX paths. Prints the imported media items' ids, one per line.
 ///
-/// The album is looked for by its exact name among the albums at the top level of the library
-/// (Photos' `album` elements are every album, folders included, in no set order): albums inside
-/// folders are never used. None there: a new top-level album is made. More than one: nothing is
-/// imported (error [`AMBIGUOUS_ALBUM`]).
+/// With an id, the album is that one, wherever it is (inside folders too, whatever its name); an
+/// id no album has (deleted, a folder's, or another library's) imports nothing (error
+/// [`ALBUM_GONE`]). Photos answers a missing id with an error and a folder's with an object whose
+/// id is missing (both seen on macOS 27.3), so the script checks the id it gets back.
+///
+/// Without one, the album is looked for by its exact name among the albums at the top level of
+/// the library: albums inside folders are never used (on macOS 27.3 Photos' `album` elements were
+/// the top-level ones; the parent check keeps that so where they include albums in folders).
+/// None there: a new top-level album is made. More than one: nothing is imported (error
+/// [`AMBIGUOUS_ALBUM`]).
 pub const SCRIPT: &str = r#"on run argv
-	if (count of argv) < 3 then error "LightCraft: no files to import" number -50
+	if (count of argv) < 4 then error "LightCraft: no files to import" number -50
 	set albumName to item 2 of argv
+	set albumId to item 3 of argv
+	set intoAlbum to (albumName is not "" or albumId is not "")
 	set mediaFiles to {}
-	repeat with i from 3 to (count of argv)
+	repeat with i from 4 to (count of argv)
 		set end of mediaFiles to (POSIX file (item i of argv)) as alias
 	end repeat
 	set importedItems to {}
 	tell application "Photos"
 		with timeout of 7200 seconds
-			if albumName is not "" then
+			if albumId is not "" then
+				set foundId to missing value
+				try
+					set targetAlbum to album id albumId
+					set foundId to id of targetAlbum
+				on error errText number errNum
+					-- no album has that id: Photos says so with one of these
+					if {-1728, -1719, -10000} does not contain errNum then error errText number errNum
+				end try
+				if foundId is missing value then error "LightCraft: no album has this id" number 23602
+				if foundId does not start with albumId then error "LightCraft: no album has this id" number 23602
+			else if albumName is not "" then
 				set topLevel to {}
 				repeat with candidate in (every album whose name is albumName)
 					set candidateName to name of candidate
@@ -71,7 +90,7 @@ pub const SCRIPT: &str = r#"on run argv
 				end if
 			end if
 			try
-				if albumName is "" then
+				if not intoAlbum then
 					set importedItems to import mediaFiles skip check duplicates false
 				else
 					set importedItems to import mediaFiles into targetAlbum skip check duplicates false
@@ -105,6 +124,61 @@ pub const MARKER: &str = "lightcraft-photos-import";
 
 /// The error number [`SCRIPT`] raises when more than one top-level album has the name asked for.
 pub const AMBIGUOUS_ALBUM: i64 = 23601;
+
+/// The error number [`SCRIPT`] raises when no album has the id asked for.
+pub const ALBUM_GONE: i64 = 23602;
+
+/// The longest album id taken ([`Album::id`]; Photos' are 36 characters, or 43 with `/L0/040`).
+pub const MAX_ALBUM_ID: usize = 128;
+
+/// The album an import goes into: the one with this Photos id when there is one (an album
+/// anywhere, inside folders too), else the top-level album of this exact name (made when
+/// missing); neither: none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Album {
+    /// What people see (the album's path, `Trips / Harbour`, when picked by id); without an id,
+    /// the top-level album's exact name.
+    pub name: String,
+    /// The album's id in Photos: its UUID, as `applePhotos.albums` lists it. Empty: by name.
+    pub id: String,
+}
+
+impl Album {
+    /// The top-level album named `name` (empty: none).
+    pub fn named(name: &str) -> Self {
+        Self { name: name.to_string(), id: String::new() }
+    }
+
+    /// The album with Photos id `id`, shown as `name`.
+    pub fn with_id(name: &str, id: &str) -> Self {
+        Self { name: name.to_string(), id: id.to_string() }
+    }
+
+    /// No album: the files go into the library only.
+    pub fn is_none(&self) -> bool {
+        self.name.is_empty() && self.id.is_empty()
+    }
+
+    /// Trimmed and checked: no NUL in the name, and an id only of the characters Photos' ids
+    /// have (letters, digits, `-` and `/`), at most [`MAX_ALBUM_ID`] long.
+    pub fn checked(&self) -> Result<Self, String> {
+        let name = self.name.trim();
+        if name.contains('\0') {
+            return Err("an album name can't contain a NUL character".into());
+        }
+        let id = self.id.trim();
+        if id.len() > MAX_ALBUM_ID || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/') {
+            return Err(format!("not a Photos album id: {}", id.escape_debug()));
+        }
+        Ok(Self::with_id(name, id))
+    }
+}
+
+impl From<&str> for Album {
+    fn from(name: &str) -> Self {
+        Self::named(name)
+    }
+}
 
 /// Where macOS keeps Photos.
 pub const PHOTOS_APP: &str = "/System/Applications/Photos.app";
@@ -144,16 +218,17 @@ pub enum RunError {
 /// Runs osascript with these arguments, stopping it after the timeout.
 pub type Runner = Arc<dyn Fn(&[String], Duration) -> Result<Output, RunError> + Send + Sync>;
 
-/// osascript's arguments: the script, one `-e` per line, then [`MARKER`], the album name and the
-/// paths, each a whole argument of its own, unchanged.
-pub fn osascript_args(album: &str, paths: &[String]) -> Vec<String> {
-    let mut args = Vec::with_capacity(SCRIPT.lines().count() * 2 + 2 + paths.len());
+/// osascript's arguments: the script, one `-e` per line, then [`MARKER`], the album's name and id
+/// and the paths, each a whole argument of its own, unchanged.
+pub fn osascript_args(album: &Album, paths: &[String]) -> Vec<String> {
+    let mut args = Vec::with_capacity(SCRIPT.lines().count() * 2 + 3 + paths.len());
     for line in SCRIPT.lines() {
         args.push("-e".to_string());
         args.push(line.to_string());
     }
     args.push(MARKER.to_string());
-    args.push(album.to_string());
+    args.push(album.name.clone());
+    args.push(album.id.clone());
     args.extend(paths.iter().cloned());
     args
 }
@@ -171,7 +246,8 @@ fn error_number(stderr: &str) -> Option<i64> {
 }
 
 /// What to tell the user when osascript failed importing into `album`.
-pub fn explain(out: &Output, album: &str) -> String {
+pub fn explain(out: &Output, album: &Album) -> String {
+    let name = &album.name;
     match error_number(&out.stderr) {
         Some(-1743 | -1744) => "LightCraft isn't allowed to control Photos. Allow it in System Settings › Privacy & Security › Automation \
              (turn on Photos under LightCraft, or under your terminal app for lightcraft-cli), then try again."
@@ -181,7 +257,10 @@ pub fn explain(out: &Output, album: &str) -> String {
         Some(-1712) => "Photos didn't answer in time; it may still be importing. Check Photos before trying again.".into(),
         Some(-43) => "Photos couldn't find a file to add (it was moved or deleted after the export).".into(),
         Some(AMBIGUOUS_ALBUM) => format!(
-            "More than one album at the top level of Photos is named “{album}”, so nothing was added. Rename one of them in Photos, or use another album name."
+            "More than one album at the top level of Photos is named “{name}”, so nothing was added. Rename one of them in Photos, or pick the album from the list."
+        ),
+        Some(ALBUM_GONE) => format!(
+            "The album “{name}” isn't in the library Photos has open (it was deleted, or Photos has another library open), so nothing was added. Pick the album again."
         ),
         _ => {
             let detail = out.stderr.lines().map(str::trim).find(|l| !l.is_empty());
@@ -221,6 +300,8 @@ pub struct Imported {
     /// Files asked for.
     pub requested: usize,
     pub album: Option<String>,
+    /// The album's Photos id, when it was picked by id.
+    pub album_id: Option<String>,
 }
 
 impl Imported {
@@ -233,6 +314,9 @@ impl Imported {
 
     pub fn to_json(&self) -> Value {
         let mut v = json!({"imported": self.ids.len(), "requested": self.requested, "ids": self.ids, "album": self.album});
+        if let Some(id) = &self.album_id {
+            v["albumId"] = json!(id);
+        }
         if let Some(w) = self.warning() {
             v["warning"] = json!(w);
         }
@@ -240,9 +324,9 @@ impl Imported {
     }
 }
 
-/// `paths` (absolute paths of existing files) and `album` checked for an import; the album name
-/// trimmed. Nothing is started for a bad request.
-pub fn check(paths: &[String], album: &str) -> Result<String, String> {
+/// `paths` (absolute paths of existing files) and `album` checked for an import ([`Album::checked`]).
+/// Nothing is started for a bad request.
+pub fn check(paths: &[String], album: &Album) -> Result<Album, String> {
     if paths.is_empty() {
         return Err("no files to add to Apple Photos".into());
     }
@@ -255,11 +339,7 @@ pub fn check(paths: &[String], album: &str) -> Result<String, String> {
     if let Some(p) = paths.iter().find(|p| !std::path::Path::new(p.as_str()).is_file()) {
         return Err(format!("no such file: {p}"));
     }
-    let album = album.trim();
-    if album.contains('\0') {
-        return Err("an album name can't contain a NUL character".into());
-    }
-    Ok(album.to_string())
+    album.checked()
 }
 
 /// Files per osascript run. The paths are arguments, and macOS limits a process's arguments to
@@ -267,10 +347,10 @@ pub fn check(paths: &[String], album: &str) -> Result<String, String> {
 /// file at a longer one) stay below a quarter of that.
 pub const BATCH: usize = 200;
 
-/// Run osascript for a checked request (`album` trimmed; see [`check`]): [`BATCH`] files at a
-/// time, all within [`timeout_for`] the whole request. The first run makes the album when it is
+/// Run osascript for a checked request (see [`check`]): [`BATCH`] files at a time, all within
+/// [`timeout_for`] the whole request. The first run makes an album asked for by name when it is
 /// missing; the others find it.
-fn execute(runner: &Runner, paths: &[String], album: &str) -> Result<Imported, String> {
+fn execute(runner: &Runner, paths: &[String], album: &Album) -> Result<Imported, String> {
     let limit = timeout_for(paths.len());
     let deadline = std::time::Instant::now() + limit;
     let mut ids = Vec::new();
@@ -292,12 +372,17 @@ fn execute(runner: &Runner, paths: &[String], album: &str) -> Result<Imported, S
         }
         return Err(format!("{failed} (Photos had added {} of the {} files before that.)", ids.len(), paths.len()));
     }
-    Ok(Imported { ids, requested: paths.len(), album: (!album.is_empty()).then(|| album.to_string()) })
+    Ok(Imported { ids, requested: paths.len(), album: shown_name(album), album_id: (!album.id.is_empty()).then(|| album.id.clone()) })
 }
 
-/// Add `paths` (absolute paths of existing files) to Photos, into `album` when it isn't blank,
+/// The album's name for people (its id when it has no name); `None` for no album.
+fn shown_name(album: &Album) -> Option<String> {
+    if !album.name.is_empty() { Some(album.name.clone()) } else { (!album.id.is_empty()).then(|| album.id.clone()) }
+}
+
+/// Add `paths` (absolute paths of existing files) to Photos, into `album` when there is one,
 /// here and now.
-pub fn import(runner: &Runner, paths: &[String], album: &str) -> Result<Imported, String> {
+pub fn import(runner: &Runner, paths: &[String], album: &Album) -> Result<Imported, String> {
     let album = check(paths, album)?;
     execute(runner, paths, &album)
 }
@@ -321,6 +406,8 @@ pub enum Outcome {
 pub struct ImportJob {
     pub id: u64,
     pub album: Option<String>,
+    /// The album's Photos id, when it was picked by id.
+    pub album_id: Option<String>,
     /// Files asked for (0 while an export is still writing them).
     requested: AtomicUsize,
     /// Reserved by an export that hasn't handed over its files yet.
@@ -390,6 +477,9 @@ impl ImportJob {
     /// files), and once finished `{imported, ids, warning?}`, `{error}` or `{skipped}`.
     pub fn json(&self) -> Value {
         let mut v = json!({"job": self.id, "running": true, "requested": self.requested(), "album": self.album});
+        if let Some(id) = &self.album_id {
+            v["albumId"] = json!(id);
+        }
         if self.exporting.load(Ordering::Relaxed) {
             v["exporting"] = json!(true);
         }
@@ -446,7 +536,7 @@ impl Imports {
 
     /// A new job, unless one is reserved or running: two would race in Photos, and a retry of one
     /// that is still going would add its files twice.
-    fn begin(&self, requested: usize, album: &str, exporting: bool) -> Result<Arc<ImportJob>, String> {
+    fn begin(&self, requested: usize, album: &Album, exporting: bool) -> Result<Arc<ImportJob>, String> {
         let mut g = self.jobs();
         if let Some(r) = g.1.iter().find(|j| !j.finished()) {
             return Err(r.busy());
@@ -454,7 +544,8 @@ impl Imports {
         g.0 = g.0.saturating_add(1);
         let job = Arc::new(ImportJob {
             id: g.0,
-            album: (!album.is_empty()).then(|| album.to_string()),
+            album: shown_name(album),
+            album_id: (!album.id.is_empty()).then(|| album.id.clone()),
             requested: AtomicUsize::new(requested),
             exporting: AtomicBool::new(exporting),
             quiet: AtomicBool::new(true),
@@ -471,13 +562,10 @@ impl Imports {
     /// Reserve the import slot for an export that will add the files it writes: from now until
     /// the export hands them over ([`Reservation::run`] / [`Reservation::start`]) or ends (the
     /// reservation dropped), other imports are refused. An error while one is reserved or running.
-    pub fn reserve(&self, runner: Runner, album: &str) -> Result<Reservation, String> {
-        let album = album.trim();
-        if album.contains('\0') {
-            return Err("an album name can't contain a NUL character".into());
-        }
-        let job = self.begin(0, album, true)?;
-        Ok(Reservation { runner, album: album.to_string(), job: Some(job), activity: None })
+    pub fn reserve(&self, runner: Runner, album: &Album) -> Result<Reservation, String> {
+        let album = album.checked()?;
+        let job = self.begin(0, &album, true)?;
+        Ok(Reservation { runner, album, job: Some(job), activity: None })
     }
 
     /// [`Imports::wait_idle_within`] with the [`WaitLimits::default`].
@@ -558,18 +646,18 @@ pub const ACTIVITY_LABEL: &str = "Adding to Apple Photos";
 /// A row in the activity stack for an import that runs on its own (not as the last step of an
 /// export, whose row covers it): no ✕ (Photos can't be stopped once asked), no count (Photos
 /// reports none until it is done), the album as its detail.
-fn row(activity: Option<&Activity>, album: &str) -> Option<TaskGuard> {
+fn row(activity: Option<&Activity>, album: &Album) -> Option<TaskGuard> {
     let row = activity?.start(ACTIVITY_KIND, ACTIVITY_LABEL, Cancel::No);
     row.progress(0, 0);
-    if !album.is_empty() {
-        row.detail(album);
+    if let Some(name) = shown_name(album) {
+        row.detail(&name);
     }
     Some(row)
 }
 
-/// Ask Photos to import `paths` (checked; `album` trimmed) for `job`: here, or on a worker thread,
+/// Ask Photos to import `paths` (checked, as `album` is) for `job`: here, or on a worker thread,
 /// holding `row` (the activity stack's) until Photos is done.
-fn launch(runner: &Runner, job: &Arc<ImportJob>, paths: Vec<String>, album: String, background: bool, row: Option<TaskGuard>) {
+fn launch(runner: &Runner, job: &Arc<ImportJob>, paths: Vec<String>, album: Album, background: bool, row: Option<TaskGuard>) {
     job.requested.store(paths.len(), Ordering::Relaxed);
     *job.started.lock().unwrap_or_else(PoisonError::into_inner) = Some(std::time::Instant::now());
     job.exporting.store(false, Ordering::Relaxed);
@@ -604,7 +692,7 @@ impl Drop for Completion<'_> {
 /// Run the import for `job` and record its outcome, on this thread. A panic in the runner is
 /// that import's error, never a job that stays "running" (holding the slot) or a panic for the
 /// caller.
-fn run_to_completion(runner: &Runner, job: &ImportJob, paths: &[String], album: &str) {
+fn run_to_completion(runner: &Runner, job: &ImportJob, paths: &[String], album: &Album) {
     let _done = Completion(job);
     let out = crate::guard::catch("the Apple Photos import", || execute(runner, paths, album)).unwrap_or_else(|_| Err(STOPPED.into()));
     job.finish(out.map_or_else(Outcome::Failed, Outcome::Imported));
@@ -618,7 +706,7 @@ pub fn import_job(
     runner: &Runner,
     imports: &Imports,
     paths: Vec<String>,
-    album: &str,
+    album: &Album,
     background: bool,
     activity: Option<&Activity>,
 ) -> Result<Arc<ImportJob>, String> {
@@ -635,7 +723,7 @@ pub fn import_job(
 /// was refused or never started) it frees the slot, the job ending as skipped.
 pub struct Reservation {
     runner: Runner,
-    album: String,
+    album: Album,
     job: Option<Arc<ImportJob>>,
     /// Where [`Reservation::start`]'s import shows while Photos works.
     activity: Option<Activity>,

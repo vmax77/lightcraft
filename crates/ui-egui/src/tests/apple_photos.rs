@@ -591,3 +591,39 @@ fn the_info_panel_lists_the_photos_albums_a_photo_is_in() {
     h.settle(SETTLE);
     assert!(!h.painted_text().iter().any(|t| t == "Apple Photos Albums"), "a photo in no album has no such row");
 }
+
+/// Export ▸ Add to Apple Photos offers the browsed library's albums, inside folders too, by their
+/// path: picking one adds to it by its Photos id; "By name" goes back to a typed top-level name.
+#[test]
+fn the_export_dialog_picks_a_photos_album_inside_a_folder() {
+    if !cfg!(target_os = "macos") {
+        return; // Add to Apple Photos is macOS only
+    }
+    let mut h = demo();
+    shown(&mut h);
+    let r = h.request("engine.execute", json!({"command": "dialog.export", "params": {}}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.settle(SETTLE);
+    click(&mut h, "exportAddToPhotos");
+    let opts = |h: &Headless| match &h.app.ui.dialog {
+        Some(crate::state::Dialog::Export { opts, .. }) => (opts.add_to_photos, opts.photos_album.clone(), opts.photos_album_id.clone()),
+        _ => panic!("no export dialog"),
+    };
+    assert_eq!(opts(&h), (true, String::new(), String::new()));
+    assert!(has(&h, "exportPhotosAlbum"), "the albums can be picked");
+    click(&mut h, "exportPhotosAlbum");
+    // albums by path, sorted; folders are no choice
+    let text = h.painted_text();
+    // the popup is painted last: what follows its first entry
+    let popup = &text[text.iter().rposition(|t| t == "By name, at the top level").unwrap()..];
+    assert_eq!(popup, ["By name, at the top level", "Top", "Trips / Harbour"], "a folder is no choice");
+    click(&mut h, "exportPhotosAlbum:1");
+    assert_eq!(opts(&h), (true, "Trips / Harbour".into(), "H".into()));
+    // picked by id: no name to type, and the choice is kept with the export's settings
+    if let Some(crate::state::Dialog::Export { opts, .. }) = &h.app.ui.dialog {
+        assert_eq!(opts.to_json()["photosAlbumId"], "H");
+    }
+    click(&mut h, "exportPhotosAlbum");
+    click(&mut h, "exportPhotosAlbum:byName");
+    assert_eq!(opts(&h), (true, String::new(), String::new()), "a folder path is not used as a top-level name");
+}

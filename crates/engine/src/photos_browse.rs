@@ -52,6 +52,29 @@ pub struct PhotosAlbumRow {
     pub parent: Option<String>,
 }
 
+/// The albums (not folders) of `rows`, each as its path (its folders' titles and its own,
+/// `Trips / Harbour`) and its Photos id, sorted by path: what an export can be added to by id.
+/// Folders are followed at most 64 deep, so a parent loop in a damaged library ends.
+pub fn album_paths(rows: &[PhotosAlbumRow]) -> Vec<(String, String)> {
+    let by_uuid: HashMap<&str, &PhotosAlbumRow> = rows.iter().map(|a| (a.uuid.as_str(), a)).collect();
+    let mut out: Vec<(String, String)> = rows
+        .iter()
+        .filter(|a| !a.folder)
+        .map(|album| {
+            let mut names = vec![album.title.as_str()];
+            let mut parent = album.parent.as_deref();
+            while let Some(folder) = parent.and_then(|p| by_uuid.get(p)).filter(|_| names.len() <= 64) {
+                names.push(folder.title.as_str());
+                parent = folder.parent.as_deref();
+            }
+            names.reverse();
+            (names.join(" / "), album.uuid.clone())
+        })
+        .collect();
+    out.sort_by_cached_key(|(path, _)| path.to_lowercase());
+    out
+}
+
 /// The Photos library being browsed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PhotosBrowse {

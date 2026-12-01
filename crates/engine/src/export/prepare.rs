@@ -326,11 +326,15 @@ pub struct AfterExport {
 }
 
 impl AfterExport {
-    /// Add the files to Apple Photos with `runner`, into `album` when it isn't blank, reserving
+    /// Add the files to Apple Photos with `runner`, into `album` when there is one, reserving
     /// the import slot of `imports` now. (Front ends get this from
     /// [`crate::Session::after_export`], which checks the platform first.)
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn apple_photos(runner: crate::apple_photos::Runner, album: &str, imports: &crate::apple_photos::Imports) -> Result<Self, String> {
+    pub fn apple_photos(
+        runner: crate::apple_photos::Runner,
+        album: &crate::apple_photos::Album,
+        imports: &crate::apple_photos::Imports,
+    ) -> Result<Self, String> {
         Ok(Self { apple_photos: Some(imports.reserve(runner, album)?) })
     }
 
@@ -401,7 +405,8 @@ impl crate::Session {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let runner = self.apple_photos.clone().ok_or_else(|| crate::apple_photos::unavailable().to_string())?;
-            let mut after = AfterExport::apple_photos(runner, &o.photos_album, &self.apple_photos_imports)?;
+            let album = crate::apple_photos::Album::with_id(&o.photos_album, &o.photos_album_id);
+            let mut after = AfterExport::apple_photos(runner, &album, &self.apple_photos_imports)?;
             after.apple_photos = after.apple_photos.map(|r| r.shown_in(self.activity.clone()));
             Ok(after)
         }

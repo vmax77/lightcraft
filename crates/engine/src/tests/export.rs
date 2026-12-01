@@ -1171,7 +1171,7 @@ mod apple_photos {
         let c = calls.clone();
         let r: Runner = Arc::new(move |args: &[String], _| {
             c.lock().unwrap().push(args.to_vec());
-            let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 2;
+            let files = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 3;
             let ids: Vec<String> = (0..files.min(keep)).map(|i| format!("ID-{i}/L0/001")).collect();
             Ok(Output { status: Some(0), stdout: ids.join("\n") + "\n", stderr: String::new() })
         });
@@ -1180,7 +1180,7 @@ mod apple_photos {
 
     /// The paths after the album: the files Photos was asked to import.
     fn imported_paths(args: &[String]) -> Vec<String> {
-        args[args.iter().position(|a| a == MARKER).unwrap() + 2..].to_vec()
+        args[args.iter().position(|a| a == MARKER).unwrap() + 3..].to_vec()
     }
 
     fn export_two(s: &mut Session, tag: &str) -> Vec<Value> {
@@ -1203,7 +1203,7 @@ mod apple_photos {
         assert_eq!(written.len(), 2);
         let (runner, calls) = fake(usize::MAX);
         let imports = Imports::default();
-        let after = AfterExport::apple_photos(runner.clone(), "  Trip \"2026\"\n ", &imports).unwrap();
+        let after = AfterExport::apple_photos(runner.clone(), &"  Trip \"2026\"\n ".into(), &imports).unwrap();
         // a skipped file and a failed photo are not sent
         let mut results = files.clone();
         results.insert(1, json!({"skipped": "/elsewhere/x.jpg"}));
@@ -1218,13 +1218,27 @@ mod apple_photos {
         assert_eq!(imported_paths(&args), written, "the files written, in order, as whole arguments");
         assert!(written.iter().all(|p| std::path::Path::new(p).is_absolute()));
         assert_eq!(args[args.iter().position(|a| a == MARKER).unwrap() + 1], "Trip \"2026\"");
+        // an album picked by id (issue #1622): its name and id both reach the script (an export's
+        // options become the import's album on a Mac; elsewhere an export can't add to Photos)
+        if cfg!(target_os = "macos") {
+            let (runner2, calls2) = fake(usize::MAX);
+            let mut s2 = Session::with_demo();
+            s2.apple_photos = Some(runner2);
+            let picked =
+                ExportOptions { add_to_photos: true, photos_album: "Trips / Harbour".into(), photos_album_id: "ABC-1".into(), ..Default::default() };
+            let out = s2.after_export(&picked).unwrap().run(&files, false).unwrap();
+            assert_eq!((out["album"].as_str(), out["albumId"].as_str()), (Some("Trips / Harbour"), Some("ABC-1")), "{out}");
+            let args = calls2.lock().unwrap()[0].clone();
+            let at = args.iter().position(|a| a == MARKER).unwrap();
+            assert_eq!(&args[at + 1..at + 3], ["Trips / Harbour", "ABC-1"]);
+        }
         // a cancelled export adds nothing
-        let out = AfterExport::apple_photos(runner.clone(), "", &imports).unwrap().run(&files, true).unwrap();
+        let out = AfterExport::apple_photos(runner.clone(), &"".into(), &imports).unwrap().run(&files, true).unwrap();
         assert!(out["skipped"].as_str().unwrap().contains("cancelled"));
         assert_eq!(calls.lock().unwrap().len(), 1);
         // Photos took one of the two: said so, not an error
         let (runner, _) = fake(1);
-        let out = AfterExport::apple_photos(runner, "", &Imports::default()).unwrap().run(&files, false).unwrap();
+        let out = AfterExport::apple_photos(runner, &"".into(), &Imports::default()).unwrap().run(&files, false).unwrap();
         assert_eq!((out["imported"].as_u64(), out["requested"].as_u64()), (Some(1), Some(2)));
         assert!(out["warning"].as_str().unwrap().contains("1 of 2"), "{out}");
         assert!(out["album"].is_null());
@@ -1236,7 +1250,7 @@ mod apple_photos {
                 stderr: "execution error: Not authorized to send Apple events to Photos. (-1743)".into(),
             })
         });
-        let out = AfterExport::apple_photos(denied, "", &Imports::default()).unwrap().run(&files, false).unwrap();
+        let out = AfterExport::apple_photos(denied, &"".into(), &Imports::default()).unwrap().run(&files, false).unwrap();
         assert!(out["error"].as_str().unwrap().contains("Privacy & Security › Automation"), "{out}");
         assert!(written.iter().all(|p| std::path::Path::new(p).is_file()));
         // nothing asked: nothing done
@@ -1327,7 +1341,7 @@ mod apple_photos {
         let runner: Runner = Arc::new(move |args: &[String], _| {
             // a regression (waiting on the caller's thread) fails after 20 s instead of hanging
             let _ = wait.lock().unwrap().recv_timeout(std::time::Duration::from_secs(20));
-            let n = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 2;
+            let n = args.len() - args.iter().position(|a| a == MARKER).unwrap() - 3;
             Ok(Output { status: Some(0), stdout: (0..n).map(|i| format!("ID-{i}\n")).collect(), stderr: String::new() })
         });
         s.apple_photos = Some(runner);
@@ -1374,7 +1388,7 @@ mod apple_photos {
         let elsewhere = export_two(&mut s, "photos-hold-other");
         let other: Vec<String> = elsewhere.iter().map(|f| f["path"].as_str().unwrap().to_string()).collect();
         // what Session::after_export does on macOS (it refuses other platforms first)
-        let after = AfterExport::apple_photos(runner, "Held", &s.apple_photos_imports).unwrap();
+        let after = AfterExport::apple_photos(runner, &"Held".into(), &s.apple_photos_imports).unwrap();
         let job = s.execute("export.photosImports", &json!({"job": 1})).unwrap();
         assert_eq!((job["running"].as_bool(), job["exporting"].as_bool()), (Some(true), Some(true)), "{job}");
         let e = s.execute("export.addToPhotos", &json!({"paths": other})).unwrap_err().to_string();
@@ -1391,7 +1405,7 @@ mod apple_photos {
         // then the slot is free
         assert_eq!(s.execute("export.addToPhotos", &json!({"paths": other})).unwrap()["job"], 2);
         // an export that fails (its AfterExport dropped) frees it too
-        drop(AfterExport::apple_photos(fake(usize::MAX).0, "", &s.apple_photos_imports).unwrap());
+        drop(AfterExport::apple_photos(fake(usize::MAX).0, &"".into(), &s.apple_photos_imports).unwrap());
         assert!(s.apple_photos_imports.running().is_none());
         assert_eq!(s.execute("export.addToPhotos", &json!({"paths": other})).unwrap()["job"], 4);
     }
@@ -1412,7 +1426,7 @@ mod apple_photos {
         assert_eq!(s.execute("export.photosImports", &json!({"job": 1})).unwrap()["running"], false);
         // an export's reservation
         let runner = s.apple_photos.clone().unwrap();
-        let out = AfterExport::apple_photos(runner, "", &s.apple_photos_imports).unwrap().run(&files, false).unwrap();
+        let out = AfterExport::apple_photos(runner, &"".into(), &s.apple_photos_imports).unwrap().run(&files, false).unwrap();
         assert!(out["error"].as_str().unwrap().contains("stopped unexpectedly"), "{out}");
         assert!(s.apple_photos_imports.running().is_none());
         assert!(!s.wait_for_photos_imports(), "nothing left to wait for");

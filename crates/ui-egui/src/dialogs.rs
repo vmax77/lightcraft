@@ -1771,30 +1771,68 @@ fn export_destination_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Token
     });
     use lightcraft_engine::export::Conflict as K;
     choices(ui, "If file exists", "exportConflict", &[(K::Unique, "Add number"), (K::Overwrite, "Overwrite"), (K::Skip, "Skip")], &mut opts.conflict);
-    export_apple_photos_rows(ui, t, opts);
+    let photos_albums = app.session.photos_browse.as_ref().map(|b| lightcraft_engine::photos_browse::album_paths(&b.albums)).unwrap_or_default();
+    export_apple_photos_rows(ui, t, opts, &photos_albums);
 }
 
 /// Export dialog, after export: Apple Photos imports the files written (macOS only).
+/// `albums`: the browsed Photos library's albums as `(path, id)` ([`album_paths`]); with some, an
+/// album can be picked from them (inside folders too, or one of several of a name), else it is
+/// named (a top-level album, made when missing).
+///
+/// [`album_paths`]: lightcraft_engine::photos_browse::album_paths
 #[cfg(target_os = "macos")]
-fn export_apple_photos_rows(ui: &mut egui::Ui, t: &Tokens, opts: &mut ExportOptions) {
+fn export_apple_photos_rows(ui: &mut egui::Ui, t: &Tokens, opts: &mut ExportOptions, albums: &[(String, String)]) {
     let r = ui.checkbox(&mut opts.add_to_photos, crate::i18n::tr("Add to Apple Photos"));
     crate::widgets::register(ui, "exportAddToPhotos", r.rect);
     if opts.add_to_photos {
-        field(ui, "Album", |ui| {
-            crate::widgets::named(
-                ui.add(egui::TextEdit::singleline(&mut opts.photos_album).hint_text(crate::i18n::tr("none")).desired_width(f32::INFINITY)),
-                crate::i18n::tr("Album"),
-            )
-        });
+        if !albums.is_empty() || !opts.photos_album_id.is_empty() {
+            field(ui, "Album", |ui| photos_album_choice(ui, opts, albums));
+        }
+        if opts.photos_album_id.is_empty() {
+            field(ui, if albums.is_empty() { "Album" } else { "Name" }, |ui| {
+                crate::widgets::named(
+                    ui.add(egui::TextEdit::singleline(&mut opts.photos_album).hint_text(crate::i18n::tr("none")).desired_width(f32::INFINITY)),
+                    crate::i18n::tr("Album"),
+                )
+            });
+        }
         ui.label(
             egui::RichText::new(crate::i18n::tr("The first time, macOS asks whether LightCraft may control Photos.")).size(11.0).color(t.text_dim),
         );
     }
 }
 
+/// The Photos album to add an export to: one of `albums` (`(path, id)`), by id, or one named
+/// below (a top-level album, made when missing).
+#[cfg(target_os = "macos")]
+fn photos_album_choice(ui: &mut egui::Ui, opts: &mut ExportOptions, albums: &[(String, String)]) {
+    let by_name = crate::i18n::tr("By name, at the top level");
+    let shown = if opts.photos_album_id.is_empty() { by_name.to_string() } else { opts.photos_album.clone() };
+    let r = crate::widgets::combo_box("exportPhotosAlbum").selected_text(shown).width(ui.available_width()).height(320.0).show_ui(ui, |ui| {
+        let name = ui.selectable_label(opts.photos_album_id.is_empty(), by_name);
+        crate::widgets::register(ui, "exportPhotosAlbum:byName", name.rect);
+        if name.clicked() && !opts.photos_album_id.is_empty() {
+            // the picked album's path is no top-level name: don't make an album called that
+            opts.photos_album_id.clear();
+            opts.photos_album.clear();
+        }
+        ui.separator();
+        for (i, (path, id)) in albums.iter().enumerate() {
+            let r = ui.selectable_label(opts.photos_album_id == *id, path);
+            crate::widgets::register(ui, format!("exportPhotosAlbum:{i}"), r.rect);
+            if r.clicked() {
+                opts.photos_album = path.clone();
+                opts.photos_album_id = id.clone();
+            }
+        }
+    });
+    crate::widgets::register(ui, "exportPhotosAlbum", r.response.rect);
+}
+
 /// Nowhere to add them: a setting carried over from a Mac is dropped, not refused.
 #[cfg(not(target_os = "macos"))]
-fn export_apple_photos_rows(_ui: &mut egui::Ui, _t: &Tokens, opts: &mut ExportOptions) {
+fn export_apple_photos_rows(_ui: &mut egui::Ui, _t: &Tokens, opts: &mut ExportOptions, _albums: &[(String, String)]) {
     opts.add_to_photos = false;
 }
 

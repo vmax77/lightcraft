@@ -11,15 +11,16 @@ An export can hand the files it wrote to Apple Photos, optionally into an album 
 ## Using it
 
 - **Export dialog:** tick **Add to Apple Photos** under *If file exists* and, if you like, type an **Album**
-  name (empty = no album; see [Which album](#which-album)). The files are exported as usual, into the folder
+  name (empty = no album), or, once you have browsed Apple Photos in the Library, pick one of its albums from
+  the **Album** list (inside folders too, shown as `Trips / Harbour`; see [Which album](#which-album)). The files are exported as usual, into the folder
   you chose, and then added to Photos. The toast says how many Photos took, or why it took none.
 - **Export with Previous** and saved export presets repeat it (the setting is part of the export options).
-- **Agents and scripts:** `app.export {…, addToPhotos: true, photosAlbum?: "Name"}` (desktop app, MCP `export`
+- **Agents and scripts:** `app.export {…, addToPhotos: true, photosAlbum?: "Name", photosAlbumId?: uuid}` (desktop app, MCP `export`
   tool, `lightcraft-cli run`); `lightcraft-cli render in.dng -o out.jpg --opt addToPhotos=true --opt
   photosAlbum=Name`. The export's result carries `applePhotos` (below). The files are written either way: a
   failed Photos step doesn't fail `app.export` (its `applePhotos` has the `error`), while `lightcraft-cli render`
   says the file was written and exits with the error.
-- **Files already on disk:** `export.addToPhotos {paths: [absolute paths], album?, wait?}`.
+- **Files already on disk:** `export.addToPhotos {paths: [absolute paths], album?, albumId?, wait?}`.
 - **How an import went:** `export.photosImports` lists this session's imports, oldest first;
   `export.photosImports {job}` gives one.
 
@@ -58,12 +59,23 @@ count, as Photos reports none until it is done.
 
 ### Which album
 
-The album is looked for by its exact name (case included) among the albums at the **top level** of the
-Photos library. Albums inside folders are never used: when the only album of that name is in a folder, a new
-top-level album is made. When none is there, a new top-level album is made. When **more than one** top-level
-album has the name, nothing is imported and LightCraft says so: rename one of them in Photos, or use another
-name. (Photos' own list of albums includes those in folders, in no particular order, so the script checks
-each one's parent folder.)
+**Picked from the list** (`photosAlbumId` / `albumId`: an album's `uuid` from `applePhotos.albums`): that
+album, wherever it is, inside folders too, whatever its name and however many others share it. `photosAlbum`
+is then only its name for people (the toast, the job's `album`; the job also gives `albumId`). The list is the
+albums of the Photos library last browsed in the Library, so pick from the library Photos has open. An id no
+album has (it was deleted, is a folder's, or Photos has another library open) adds nothing, and LightCraft says
+to pick the album again; no album is made. The id is the one Photos' scripting uses: on a Mac (macOS 27.3) the
+ids of all 102 albums and 3 folders of a System Photo Library that Photos listed matched the ones LightCraft
+reads from the library, and an album inside a folder was found by its id alone. The choice is kept with the
+export's settings (Export with Previous, presets).
+
+**Typed** (`photosAlbum` alone): the album is looked for by its exact name (case included) among the albums at
+the **top level** of the Photos library. Albums inside folders are not used: when the only album of that name
+is in a folder, a new top-level album is made (pick it from the list instead). When none is there, a new
+top-level album is made. When **more than one** top-level album has the name, nothing is imported and
+LightCraft says so: rename one of them in Photos, or pick the album from the list. (On macOS 27.3, Photos' list
+of albums held only the top-level ones; the script still checks each one's parent folder, in case it holds
+those in folders too.)
 
 Photos either copies the files into its library or references them where they are, as set in Photos ▸
 Settings ▸ General ▸ *Copy items to the Photos library*. When it references them, keep the exported files.
@@ -112,7 +124,8 @@ or the control port as giving it this too, and turn the control port on only whe
 | "LightCraft isn't allowed to control Photos…" | Permission refused (`-1743`). Turn on Photos under LightCraft (or your terminal app) in System Settings ▸ Privacy & Security ▸ Automation, then try again. |
 | "Apple Photos couldn't be found…" | Photos isn't installed or couldn't be opened (`-600`, `-10810`, `-10814`, or no `/System/Applications/Photos.app`). |
 | "The import was cancelled in Photos." | Someone pressed Cancel in a Photos dialog (`-128`). |
-| "More than one album at the top level of Photos is named …" | Several top-level albums have that name; nothing was added. Rename one in Photos, or use another name. |
+| "More than one album at the top level of Photos is named …" | Several top-level albums have that name; nothing was added. Rename one in Photos, or pick the album from the list. |
+| "The album … isn't in the library Photos has open…" | The album picked from the list was deleted, or Photos has another library open; nothing was added. Pick the album again. |
 | "Photos didn't finish adding the photos within N s…" / "didn't answer in time" | LightCraft waits ten minutes plus five seconds a file (at most two hours), then stops osascript. The ten minutes leave time to answer macOS's permission prompt and Photos' duplicates question. Photos may still be importing: look in Photos before trying again. |
 | "Apple Photos is still adding N file(s) from an earlier request (import K)…" / "An export is about to add its files to Apple Photos (import K)…" | One import at a time: wait for import K (`export.photosImports {job: K}`), then try again. |
 | "Photos added 2 of 3 files…" | A partial import: Photos skipped files it found to be duplicates (it may ask first) or couldn't read. |
@@ -139,6 +152,10 @@ new empty library first: hold ⌥ while opening Photos ▸ Create New).
 6. Albums: in Photos make a folder holding an album `Nested`, then export into `Nested`. Expected: a new
    top-level album `Nested` gets the images, the one in the folder doesn't. Then make a second top-level album
    `Nested` and export again. Expected: nothing is added, and the toast says more than one album has the name.
+   Albums by id: browse Apple Photos in the Library, open Export, tick Add to Apple Photos and pick
+   `<folder> / Nested` from the Album list. Expected: the images go into the album inside the folder, and no
+   new album is made. Then delete that album in Photos and export again with the same settings. Expected:
+   nothing is added, and the toast says the album isn't in the library Photos has open.
 7. Permission refused: in System Settings ▸ Privacy & Security ▸ Automation turn off Photos under LightCraft,
    export again. Expected: the files are written, and the toast says to allow LightCraft there. Turn it back
    on.
@@ -161,7 +178,8 @@ Report the toast or JSON, and the macOS and Photos versions.
 
 ## Limitations
 
-- Albums inside folders are never used ([Which album](#which-album)).
+- An album inside a folder is used only when picked from the list, which needs the library browsed in the
+  Library first; a typed name is a top-level album ([Which album](#which-album)).
 - Photos' duplicate check stays on, so Photos may ask about duplicates; what it skips shows as a partial import.
 - Cancelling a running export cancels the Photos step too; a Photos import already started can't be stopped
   from LightCraft.

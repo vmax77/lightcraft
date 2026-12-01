@@ -108,8 +108,12 @@ pub struct ExportOptions {
     pub jxl_progressive: bool,
     /// After the export, add the files written to Apple Photos (macOS only; see [`AfterExport`]).
     pub add_to_photos: bool,
-    /// The Photos album they go into, made when missing (empty = none).
+    /// The Photos album they go into: with no [`ExportOptions::photos_album_id`], the top-level
+    /// album of this exact name, made when missing (empty = none); with one, its name for people.
     pub photos_album: String,
+    /// The Photos id of the album they go into (picked from the library's albums: inside folders
+    /// too, or one of several of the same name); empty = by name.
+    pub photos_album_id: String,
     /// The curve of an HDR AVIF: PQ (default) or HLG.
     pub hdr_transfer: HdrCurve,
 }

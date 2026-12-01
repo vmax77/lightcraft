@@ -135,7 +135,7 @@ fn photos_enabled(s: &Session) -> std::result::Result<(), String> {
     }
 }
 
-/// `export.addToPhotos {paths, album?, wait?}`: add files already on disk to Apple Photos, as a
+/// `export.addToPhotos {paths, album?, albumId?, wait?}`: add files already on disk to Apple Photos, as a
 /// job: here (the default without a window: lightcraft-cli, the MCP server, scripts), or on a
 /// worker thread (the default in the desktop app, which answers control requests on its UI
 /// thread and must not wait minutes for Photos; see [`Session::apple_photos_background`]).
@@ -143,8 +143,8 @@ fn photos_enabled(s: &Session) -> std::result::Result<(), String> {
 fn add_to_photos(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "export.addToPhotos";
     let runner = s.apple_photos.clone().ok_or_else(|| bad(ID, crate::apple_photos::unavailable()))?;
-    if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "paths" | "album" | "wait"))) {
-        return Err(bad(ID, format!("unknown parameter `{k}` (one of paths, album, wait)")));
+    if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "paths" | "album" | "albumId" | "wait"))) {
+        return Err(bad(ID, format!("unknown parameter `{k}` (one of paths, album, albumId, wait)")));
     }
     let paths: Vec<String> = match p.get("paths") {
         Some(Value::Array(a)) => a
@@ -159,6 +159,12 @@ fn add_to_photos(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(a)) => a.as_str(),
         Some(_) => return Err(bad(ID, "`album` must be a string")),
     };
+    let album_id = match p.get("albumId") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(a)) => a.as_str(),
+        Some(_) => return Err(bad(ID, "`albumId` must be a string")),
+    };
+    let album = crate::apple_photos::Album::with_id(album, album_id);
     // a window (UI thread) doesn't wait by default; a one-shot process must, or it would end
     // in the middle of the import
     let wait = match p.get("wait") {
@@ -173,7 +179,7 @@ fn add_to_photos(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::Bool(b)) => *b,
         Some(_) => return Err(bad(ID, "`wait` must be true or false")),
     };
-    let job = crate::apple_photos::import_job(&runner, &s.apple_photos_imports, paths, album, !wait, Some(&s.activity)).map_err(|e| bad(ID, e))?;
+    let job = crate::apple_photos::import_job(&runner, &s.apple_photos_imports, paths, &album, !wait, Some(&s.activity)).map_err(|e| bad(ID, e))?;
     match job.outcome() {
         Some(crate::apple_photos::Outcome::Failed(e)) => Err(bad(ID, e)),
         _ => Ok(job.json()),
@@ -248,7 +254,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Add to Apple Photos",
         [],
         None,
-        "{paths: [absolute file paths], album?: name (an album at the top level of Photos, made when missing; default none), wait?} → once Photos is done, {job, running: false, requested, album, imported, ids: [Photos media item ids], warning?}; with wait: false, at once {job, running: true, requested, album} and the outcome later from export.photosImports {job}. wait defaults to true without a window (lightcraft-cli, the MCP server) and to false in the desktop app, where wait: true is refused (its control requests are answered on the UI thread, which never waits for Photos). macOS: asks Photos to import the files (the first time, macOS asks the user to allow LightCraft to control Photos). One import runs at a time, and an export adding to Photos reserves it before writing: another is refused until it ends. app.export does this for the files it writes with `addToPhotos: true`",
+        "{paths: [absolute file paths], album?: name (an album at the top level of Photos, made when missing; default none), albumId?: an album's Photos id (`applePhotos.albums` uuid: that album wherever it is, inside folders too, `album` then only its name for people; an id no album has imports nothing), wait?} → once Photos is done, {job, running: false, requested, album, imported, ids: [Photos media item ids], warning?}; with wait: false, at once {job, running: true, requested, album} and the outcome later from export.photosImports {job}. wait defaults to true without a window (lightcraft-cli, the MCP server) and to false in the desktop app, where wait: true is refused (its control requests are answered on the UI thread, which never waits for Photos). macOS: asks Photos to import the files (the first time, macOS asks the user to allow LightCraft to control Photos). One import runs at a time, and an export adding to Photos reserves it before writing: another is refused until it ends. app.export does this for the files it writes with `addToPhotos: true`",
         photos_enabled,
         add_to_photos
     ));
