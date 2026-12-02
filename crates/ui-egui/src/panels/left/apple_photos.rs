@@ -5,7 +5,7 @@
 use egui::Sense;
 use lightcraft_engine::photos_browse::{PhotosAlbumRow, PhotosView};
 
-use super::rows::{Row, set_tree_open, tree_open, tree_toggle};
+use super::rows::{Inside, Row, Said, set_tree_open, tree_inside, tree_open, tree_toggle};
 use super::{Icon, LibrarySource, LightcraftApp, json};
 
 /// Deepest folder nesting drawn (the engine already cuts loops; this bounds the recursion).
@@ -37,7 +37,7 @@ pub(super) fn apple_photos_rows(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         PhotosView::Album { uuid } => Some((uuid, n)),
         _ => None,
     });
-    album_rows(app, ui, &albums, None, 0, open_album.as_ref());
+    album_rows(app, ui, &albums, None, 0, open_album.as_ref(), None);
 }
 
 fn run_show(app: &mut LightcraftApp, ui: &egui::Ui, params: serde_json::Value) {
@@ -47,6 +47,7 @@ fn run_show(app: &mut LightcraftApp, ui: &egui::Ui, params: serde_json::Value) {
 }
 
 /// The albums and folders inside `parent` (`None`: the top level), in the library's order.
+/// `above`: what holds for these rows from the folders above them ([`tree_inside`]).
 fn album_rows(
     app: &mut LightcraftApp,
     ui: &mut egui::Ui,
@@ -54,6 +55,7 @@ fn album_rows(
     parent: Option<&str>,
     depth: usize,
     shown: Option<&(String, usize)>,
+    above: Option<Said>,
 ) {
     if depth > MAX_DEPTH {
         return;
@@ -63,21 +65,23 @@ fn album_rows(
         let title = if album.title.is_empty() { crate::i18n::tr("Untitled").to_string() } else { album.title.clone() };
         if album.folder {
             let open_id = egui::Id::unique(("applePhotos-folder-open", album.uuid.as_str()));
-            let mut open = tree_open(ui, open_id, false);
+            let mut open = tree_open(ui, open_id, false, above);
             let draw_open = open;
             let resp =
                 Row::new(&format!("applePhotos:folder:{}", album.uuid), Icon::Folder, &title).indent(indent).sense(Sense::click()).show(app, ui);
             let has_children = all.iter().any(|a| a.parent.as_deref() == Some(album.uuid.as_str()));
             let mut toggled = false;
             if has_children {
-                toggled = tree_toggle(ui, &resp, indent, open_id, &mut open, format!("applePhotosToggle:{}", album.uuid), &title).clicked();
+                toggled =
+                    tree_toggle(ui, &resp, indent, open_id, &mut open, format!("applePhotosToggle:{}", album.uuid), &title, Inside::OpensAndFolds)
+                        .clicked();
             }
             // a folder is no view of its own: its row folds it, like the library's album folders
             if resp.clicked() && !toggled {
                 set_tree_open(ui, open_id, !open);
             }
             if draw_open {
-                album_rows(app, ui, all, Some(&album.uuid), depth + 1, shown);
+                album_rows(app, ui, all, Some(&album.uuid), depth + 1, shown, tree_inside(ui, open_id, above));
             }
         } else {
             let selected = shown.is_some_and(|(uuid, _)| *uuid == album.uuid);

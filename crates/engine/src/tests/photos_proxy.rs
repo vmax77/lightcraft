@@ -69,7 +69,7 @@ fn nothing_is_ever_written_for_a_proxy() {
     assert_eq!(listing(&package), before, "nothing was written inside the package");
     assert_eq!(s.catalog.photo(a).unwrap().rating, 4, "the change is kept in the library, on the proxy");
 
-    // the library keeps proxies (catalog format 14)
+    // the library keeps proxies (catalog format 16)
     drop(s);
     let mut s = Session::new().with_fs();
     s.open_library(dir.join("lib"), false).unwrap();
