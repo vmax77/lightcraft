@@ -66,7 +66,8 @@ albums of the Photos library last browsed in the Library, so pick from the libra
 album has (it was deleted, is a folder's, or Photos has another library open) adds nothing, and LightCraft says
 to pick the album again; no album is made. The id is the one Photos' scripting uses: on a Mac (macOS 27.3) the
 ids of all 102 albums and 3 folders of a System Photo Library that Photos listed matched the ones LightCraft
-reads from the library, and an album inside a folder was found by its id alone. The choice is kept with the
+reads from the library, an album inside a folder was found by its id alone, and an export picked into an album
+inside a folder landed there with no new top-level album made. The choice is kept with the
 export's settings (Export with Previous, presets).
 
 **Typed** (`photosAlbum` alone): the album is looked for by its exact name (case included) among the albums at
