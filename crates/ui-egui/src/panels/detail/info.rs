@@ -335,7 +335,8 @@ pub(crate) fn loupe_pill(ui: &egui::Ui, canvas: Rect, over: Rect, navigator: Opt
 }
 
 /// The caution pill saying a render failed behind the stand-in on screen (see [`loupe_pill`]):
-/// "Original offline · no smart preview" when that is why, else "This photo can't be opened", with
+/// "Original offline · no smart preview" or "Apple Photos library offline" when that is why, else
+/// "This photo can't be opened", with
 /// the error on hover and for screen readers.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn failed_pill(
@@ -356,8 +357,7 @@ pub(crate) fn failed_pill(
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
         return;
     }
-    let offline = matches!(&photo.source, lightcraft_catalog::Source::File { path } if app.session.media.availability.is_offline(path));
-    let text = crate::i18n::tr(if offline { "Original offline · no smart preview" } else { "This photo can't be opened" });
+    let text = crate::thumb::failure_head(crate::thumb::offline(&app.session.media.availability, &photo.source));
     let r = loupe_pill(ui, canvas, over, navigator, id, text, true);
     let resp = ui.interact(r, egui::Id::unique(("render-failed", id)), Sense::hover()).on_hover_text(error);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{text}: {error}")));

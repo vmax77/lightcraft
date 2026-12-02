@@ -297,7 +297,16 @@ fn library_lookup_and_listing() {
     let not_library = library.dir().join("Empty.photoslibrary");
     std::fs::create_dir_all(not_library.join("database/Photos.sqlite")).unwrap();
     assert_eq!(PhotosLibrary::at(&not_library), Err(PhotosError::NotALibrary(not_library.clone())), "a directory is not a database");
-    assert!(matches!(PhotosLibrary::at(&library.dir().join("nowhere")), Err(PhotosError::NotALibrary(_))));
+    let nowhere = library.dir().join("nowhere");
+    assert_eq!(PhotosLibrary::at(&nowhere), Err(PhotosError::Gone(nowhere.clone())), "moved, on a disk that is there");
+}
+
+#[test]
+fn a_library_on_a_disk_that_isnt_connected_says_so() {
+    let root = Path::new("/Volumes/LightCraft Disk Not Here/Photos Library.photoslibrary");
+    let err = PhotosLibrary::at(root).unwrap_err();
+    assert_eq!(err, PhotosError::Offline { library: root.to_path_buf(), disk: "LightCraft Disk Not Here".into() });
+    assert!(err.to_string().contains("isn't connected"), "{err}");
 }
 
 #[test]

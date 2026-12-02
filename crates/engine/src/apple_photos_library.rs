@@ -58,6 +58,12 @@ const MAX_DIR_ENTRIES: usize = 2_000_000;
 pub enum PhotosError {
     #[error("{} is not a Photos library: it has no database/Photos.sqlite", .0.display())]
     NotALibrary(PathBuf),
+    /// The library's disk or share isn't mounted (unplugged, asleep, not yet connected).
+    #[error("the Photos library {} is on “{disk}”, which isn't connected: connect it and try again", .library.display())]
+    Offline { library: PathBuf, disk: String },
+    /// Nothing is at the library's path, on a disk that is there.
+    #[error("there is no Photos library at {}: it was moved, renamed or deleted", .0.display())]
+    Gone(PathBuf),
     #[error("macOS did not allow reading {}. Give LightCraft Full Disk Access in System Settings › Privacy & Security", .0.display())]
     PermissionDenied(PathBuf),
     #[error("this Photos library's database is not a version LightCraft can read ({0})")]
@@ -236,7 +242,20 @@ impl PhotosLibrary {
             Ok(meta) if meta.is_file() => Ok(Self { root: root.to_path_buf() }),
             Ok(_) => Err(PhotosError::NotALibrary(root.to_path_buf())),
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err(PhotosError::PermissionDenied(root.to_path_buf())),
-            Err(_) => Err(PhotosError::NotALibrary(root.to_path_buf())),
+            Err(_) if root.exists() => Err(PhotosError::NotALibrary(root.to_path_buf())),
+            Err(_) => Err(Self::missing(root)),
+        }
+    }
+
+    /// Why nothing is at `root`: its disk isn't connected (the mount point is gone, or left as an
+    /// empty folder, as Linux leaves `/mnt/<disk>`), or the library itself isn't there.
+    fn missing(root: &Path) -> PhotosError {
+        let disk = lightcraft_catalog::folders::disk_of(&root.to_string_lossy());
+        match disk {
+            Some((mount, name)) if std::fs::read_dir(&mount).map_or(true, |mut entries| entries.next().is_none()) => {
+                PhotosError::Offline { library: root.to_path_buf(), disk: name }
+            }
+            _ => PhotosError::Gone(root.to_path_buf()),
         }
     }
 

@@ -248,7 +248,7 @@ fn bad_requests_are_errors() {
     let e = s.execute("applePhotos.show", &json!({"library": at, "album": "nope"})).unwrap_err();
     assert!(e.to_string().contains("no album"), "{e}");
     let e = s.execute("applePhotos.show", &json!({"library": library.dir().join("missing").to_string_lossy()})).unwrap_err();
-    assert!(e.to_string().contains("not a Photos library"), "{e}");
+    assert!(e.to_string().contains("moved, renamed or deleted"), "{e}");
     // nothing browsed yet: the view shows nothing
     s.source = LibrarySource::ApplePhotos;
     assert!(s.visible().is_empty());

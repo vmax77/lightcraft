@@ -164,6 +164,13 @@ pub fn volume_of(p: &crate::Photo) -> Option<String> {
     place(dir).map(|pl| folder_key(&pl.mount))
 }
 
+/// The disk or share other than the startup disk that `path` lies on, as `(where it is mounted,
+/// its name)`: `/Volumes/nas/x` → `("/Volumes/nas", "nas")`. `None` on the startup disk (`/`) or
+/// for a path that names no place.
+pub fn disk_of(path: &str) -> Option<(String, String)> {
+    place(path).filter(|pl| pl.mount != "/").map(|pl| (pl.mount, pl.volume))
+}
+
 /// Whether `path` is a whole disk or share (`/`, `C:\`, `\\srv\share`, `/Volumes/nas`), not a
 /// folder in one.
 pub fn is_disk_root(path: &str) -> bool {

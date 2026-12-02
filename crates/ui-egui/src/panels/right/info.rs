@@ -223,6 +223,9 @@ pub(super) fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new(crate::i18n::tr(text)).color(if online { t.text_dim } else { t.accent }));
             }
+        } else if crate::thumb::offline(&app.session.media.availability, &p.source) == crate::thumb::Offline::PhotosLibrary {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(crate::thumb::failure_head(crate::thumb::Offline::PhotosLibrary)).color(t.accent));
         }
         ui.add_space(10.0);
         if text_button(ui, "allMetadata", crate::i18n::tr("All Metadata…"), false)

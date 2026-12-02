@@ -376,13 +376,41 @@ pub(crate) fn spoken_rating(rating: u8) -> String {
 
 /// What the failure mark says on hover: why the photo has no thumbnail, in plain words, where to
 /// go from there, and the error itself. (The loupe's pill uses the same two headlines.)
-pub(crate) fn failure_text(offline: bool, error: &str) -> String {
-    let (head, hint) = if offline {
-        (crate::i18n::tr("Original offline · no smart preview"), crate::i18n::tr("Right-click ▸ Locate Missing File… to find it again."))
-    } else {
-        (crate::i18n::tr("This photo can't be opened"), crate::i18n::tr("Right-click ▸ Reload from Disk to try again."))
-    };
-    format!("{head}\n{hint}\n{error}")
+/// What the cached file checks know about a photo's file being out of reach (never asks the disk:
+/// an unknown answer counts as there).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Offline {
+    No,
+    /// The original file is missing: moved, or its disk isn't connected.
+    Original,
+    /// The Apple Photos library holding the item isn't there: its disk isn't connected.
+    PhotosLibrary,
+}
+
+pub(crate) fn offline(files: &lightcraft_engine::availability::Availability, source: &lightcraft_catalog::Source) -> Offline {
+    match source {
+        lightcraft_catalog::Source::File { path } if files.is_offline(path) => Offline::Original,
+        lightcraft_catalog::Source::ApplePhotos { library, .. } if files.is_offline(library) => Offline::PhotosLibrary,
+        _ => Offline::No,
+    }
+}
+
+/// The loupe pill's words for a failed render.
+pub(crate) fn failure_head(offline: Offline) -> &'static str {
+    crate::i18n::tr(match offline {
+        Offline::Original => "Original offline · no smart preview",
+        Offline::PhotosLibrary => "Apple Photos library offline",
+        Offline::No => "This photo can't be opened",
+    })
+}
+
+pub(crate) fn failure_text(offline: Offline, error: &str) -> String {
+    let hint = crate::i18n::tr(match offline {
+        Offline::Original => "Right-click ▸ Locate Missing File… to find it again.",
+        Offline::PhotosLibrary => "Connect the disk the library is on: the photo comes back with it.",
+        Offline::No => "Right-click ▸ Reload from Disk to try again.",
+    });
+    format!("{}\n{hint}\n{error}", failure_head(offline))
 }
 
 fn stack_tip(collapsed: bool) -> &'static str {
@@ -478,8 +506,7 @@ fn failure_mark(app: &LightcraftApp, ui: &mut egui::Ui, th: &Thumb, t: &Tokens, 
     paint(&clipped(ui, th), icon, Icon::Warning, t.text);
     let target = icon.expand(4.0).intersect(th.rect);
     register(ui, th.surface.widget(Mark::Failed, id), target);
-    let offline = matches!(&th.photo.source, lightcraft_catalog::Source::File { path } if app.session.media.availability.is_offline(path));
-    let text = failure_text(offline, error);
+    let text = failure_text(offline(&app.session.media.availability, &th.photo.source), error);
     let resp = ui.interact(target, egui::Id::unique((th.surface, "thumb-failed", id.0)), Sense::hover()).on_hover_text(&text);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text.replace('\n', ": ")));
 }
@@ -937,9 +964,11 @@ mod tests {
 
     #[test]
     fn a_missing_original_points_at_locate_and_anything_else_at_reload() {
-        let missing = failure_text(true, "No such file");
+        let missing = failure_text(Offline::Original, "No such file");
         assert!(missing.contains("Original offline") && missing.contains("Locate Missing File") && missing.ends_with("No such file"), "{missing}");
-        let broken = failure_text(false, "bad header");
+        let library = failure_text(Offline::PhotosLibrary, "No such file");
+        assert!(library.contains("library offline") && library.contains("Connect the disk") && !library.contains("Locate"), "{library}");
+        let broken = failure_text(Offline::No, "bad header");
         assert!(broken.contains("can't be opened") && broken.contains("Reload from Disk") && !broken.contains("Locate"), "{broken}");
     }
 }

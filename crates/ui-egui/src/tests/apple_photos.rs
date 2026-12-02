@@ -108,7 +108,7 @@ fn a_view_is_read_in_the_background_and_a_failed_read_says_why() {
     }
     assert!(h.app.photos_task.is_none(), "the read ended");
     let toast = h.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
-    assert!(toast.contains("not a Photos library"), "{toast:?}");
+    assert!(toast.contains("moved, renamed or deleted"), "{toast:?}");
     assert_eq!(h.app.session.photos_browse.as_ref().map(|b| b.view.clone()), Some(PhotosView::All), "the view shown stays");
     assert!(h.app.session.activity.list().iter().all(|t| t.kind != "applePhotos"), "its activity row went");
 }

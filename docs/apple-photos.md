@@ -229,6 +229,22 @@ as a face too. The Info panel lists the Photos albums a photo is in (**Apple Pho
 inside, such as `Trips / Harbour`), and `photo.inspect` gives them as `applePhotosAlbums`. They are what the last read
 of the library said, for the library shown; they are not kept in the catalog and don't become LightCraft albums.
 
+### A library on a disk that isn't connected
+
+A library kept on an external disk or a share can be away. Opening it then says why:
+
+- **Its disk isn't connected** (the disk's mount point, such as `/Volumes/<disk>`, is gone, or is an empty folder
+  as Linux leaves `/mnt/<disk>`): "the Photos library … is on “<disk>”, which isn't connected: connect it and try
+  again".
+- **The disk is there but the library isn't:** "there is no Photos library at …: it was moved, renamed or deleted".
+- **A folder that isn't a library** (no `database/Photos.sqlite`) keeps its own message.
+
+Photos already shown from that library stay in the grid. Thumbnails already made still show; a photo that can't be
+read says **Apple Photos library offline** (on its thumbnail's mark, in the loupe and in the Info panel) and asks to
+connect the disk, never to locate a file, since a Photos item can't be pointed at another file. It is tried again
+at the next change to LightCraft's library, or when the view is opened again, so it comes back with the disk. Copies already made to edit live in LightCraft's library,
+not Photos', and work as usual.
+
 ## Saving an edit back to Photos
 
 > **Tested on a Mac** (macOS 27.3, packaged app, System Photo Library): the [manual test](#manual-test-macos-packaged-app)

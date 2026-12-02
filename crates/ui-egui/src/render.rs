@@ -1124,16 +1124,15 @@ impl Renderer {
     /// only the photos the ops since the last poll touched are tried again, and every photo when
     /// the catalog can't say which. So faces found or metadata written for other photos don't
     /// send each undecodable file back to the decoder (issue #2682: 37 tries each in 154 s idle).
-    /// A file `files` knows to be missing (its drive unplugged) is still tried at every change, so
-    /// its photo comes back with the drive, as before.
+    /// A file `files` knows to be missing (its drive unplugged), or an Apple Photos item whose
+    /// library is, is still tried at every change, so its photo comes back with the drive.
     fn follow_catalog(&mut self, catalog: &lightcraft_catalog::Catalog, files: &lightcraft_engine::availability::Availability) {
         let rev = catalog.revision;
         if rev == self.catalog_rev {
             return;
         }
         if let Some(touched) = catalog.touched_since(self.catalog_rev) {
-            let missing =
-                |id| matches!(catalog.photo(id).map(|p| &p.source), Some(lightcraft_catalog::Source::File { path }) if files.is_offline(path));
+            let missing = |id| catalog.photo(id).is_some_and(|p| crate::thumb::offline(files, &p.source) != crate::thumb::Offline::No);
             for f in self.failed.values_mut() {
                 if f.2 == self.catalog_rev && touched.binary_search(&f.3).is_err() && !missing(f.3) {
                     f.2 = rev;
