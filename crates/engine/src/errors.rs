@@ -15,6 +15,32 @@ pub enum AiModel {
     Sam3,
 }
 
+/// What macOS (or the system) didn't allow LightCraft to reach, so a frontend can say where to
+/// allow it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Access {
+    /// Reading a Photos library's files (`Photos.sqlite`, its originals): System Settings ›
+    /// Privacy & Security › Full Disk Access.
+    LibraryFiles,
+    /// PhotoKit, for saving edits and downloading from iCloud: System Settings › Privacy &
+    /// Security › Photos.
+    Photos,
+}
+
+impl Access {
+    /// Its name in commands and results (`applePhotos.openPrivacySettings {access}`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LibraryFiles => "libraryFiles",
+            Self::Photos => "photos",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::LibraryFiles, Self::Photos].into_iter().find(|a| a.name() == name)
+    }
+}
+
 /// The kind of an [`EngineError`] (or of an error a frontend raised itself: [`ErrorKind::Other`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
@@ -29,6 +55,8 @@ pub enum ErrorKind {
     Cancelled,
     /// The feature needs this model, which is not installed (or still downloading).
     ModelMissing(AiModel),
+    /// The system didn't allow this access; the person can allow it in its settings.
+    NoAccess(Access),
     Other,
 }
 
@@ -45,6 +73,7 @@ impl EngineError {
             Self::LightroomCatalog { .. } => ErrorKind::LightroomCatalog,
             Self::Cancelled(_) => ErrorKind::Cancelled,
             Self::ModelMissing { model, .. } => ErrorKind::ModelMissing(*model),
+            Self::NoAccess { access, .. } => ErrorKind::NoAccess(*access),
             Self::Other(_) => ErrorKind::Other,
         }
     }
@@ -64,5 +93,8 @@ mod tests {
         assert_eq!(missing.to_string(), "any wording");
         // an `Other` whose text reads like a cancellation or a missing model is still `Other`
         assert_eq!(EngineError::Other("The SAM 3 model is not installed; cancelled".into()).kind(), ErrorKind::Other);
+        let refused = EngineError::NoAccess { access: Access::LibraryFiles, msg: "any wording".into() };
+        assert_eq!(refused.kind(), ErrorKind::NoAccess(Access::LibraryFiles));
+        assert_eq!(Access::from_name(Access::Photos.name()), Some(Access::Photos));
     }
 }

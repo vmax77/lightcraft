@@ -286,6 +286,12 @@ pub enum Dialog {
         #[serde(default)]
         error: Option<String>,
     },
+    /// macOS didn't allow reading Apple Photos (`crate::photos_access`): where to allow it, and
+    /// Open System Settings. `access`: `libraryFiles` or `photos`; `error`: what was refused.
+    PhotosAccess {
+        access: String,
+        error: String,
+    },
     /// The first launch offers the lens database (`crate::lens_db`): its size, Download or Not Now. `dir`: where it
     /// goes; `mirrors`: where it comes from.
     LensDatabase {

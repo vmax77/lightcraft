@@ -1471,6 +1471,7 @@ fn ui_commands_10(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Va
         "dialog.mergePanorama" => crate::merge::open(app, "merge.panorama"),
         "dialog.mergeHdrPanorama" => crate::merge::open(app, "merge.hdrPanorama"),
         "app.openSamModelFolder" => crate::panels::dialogs::show_model_folder(app),
+        "applePhotos.openPrivacySettings" => crate::photos_access::open_settings(app, p),
         "app.about" => {
             app.ui.dialog = Some(Dialog::About);
             Ok(Value::Null)

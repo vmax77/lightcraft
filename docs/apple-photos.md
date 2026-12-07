@@ -229,6 +229,16 @@ as a face too. The Info panel lists the Photos albums a photo is in (**Apple Pho
 inside, such as `Trips / Harbour`), and `photo.inspect` gives them as `applePhotosAlbums`. They are what the last read
 of the library said, for the library shown; they are not kept in the catalog and don't become LightCraft albums.
 
+### When macOS doesn't allow reading the library
+
+Reading a library's `Photos.sqlite` needs **Full Disk Access** for LightCraft. When macOS refuses it, a dialog
+(**Allow Access to Apple Photos**) says so and lists the steps: open Privacy & Security › Full Disk Access, turn
+on LightCraft (add it with + if it isn't listed), quit and reopen LightCraft if macOS asks, then open All Photos
+again. **Open System Settings** opens that page; nothing is allowed for you. Agents get the refusal as the
+command's error and can open the page with `applePhotos.openPrivacySettings {access: "libraryFiles"}`
+(`"photos"` opens Privacy & Security › Photos, which saving edits through PhotoKit needs). The desktop app opens
+only these two System Settings pages besides `https://` links. If another dialog is open, a toast says it instead.
+
 ### A library on a disk that isn't connected
 
 A library kept on an external disk or a share can be away. Opening it then says why:

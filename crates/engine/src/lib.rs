@@ -103,7 +103,7 @@ pub mod walk;
 use std::sync::Arc;
 
 pub use cmd::{CommandInfo, CommandSpec, command_specs, find_command};
-pub use errors::{AiModel, ErrorKind};
+pub use errors::{Access, AiModel, ErrorKind};
 pub use fonts::{CRAFT_FONTS, CraftFont};
 use lightcraft_catalog::{Catalog, CatalogError, Filter, Op, PhotoId, Sort};
 use lightcraft_develop::DevelopSettings;
@@ -141,6 +141,10 @@ pub enum EngineError {
     /// offers its download (terms first) on [`ErrorKind::ModelMissing`], not on the message.
     #[error("{msg}")]
     ModelMissing { model: AiModel, msg: String },
+    /// The system didn't allow the access (macOS privacy settings): a frontend offers the
+    /// settings on [`ErrorKind::NoAccess`], not on the message.
+    #[error("{msg}")]
+    NoAccess { access: Access, msg: String },
     #[error("{0}")]
     Other(String),
 }

@@ -257,6 +257,7 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         Dialog::LensDatabase { dir, mirrors } => {
             crate::lens_db::download(app, std::path::Path::new(dir), mirrors.clone()).map(|()| json!({"downloading": true}))
         }
+        Dialog::PhotosAccess { access, .. } => app.run("applePhotos.openPrivacySettings", json!({"access": access})),
         Dialog::SaveEffect { name, group, fields, amount, brush } => {
             crate::panels::mask_effects::save_confirm(app, name, group, fields, *amount, *brush)
         }

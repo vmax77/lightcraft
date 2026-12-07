@@ -627,3 +627,57 @@ fn the_export_dialog_picks_a_photos_album_inside_a_folder() {
     click(&mut h, "exportPhotosAlbum:byName");
     assert_eq!(opts(&h), (true, String::new(), String::new()), "a folder path is not used as a top-level name");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_library_macos_wont_let_us_read_offers_its_privacy_settings() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex};
+    if !crate::sidebar::SidebarSection::ApplePhotos.available() {
+        return; // macOS only
+    }
+    let dir = std::env::temp_dir().join(format!("lc-photos-access-{}.photoslibrary", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("database")).unwrap();
+    let db = dir.join("database").join("Photos.sqlite");
+    std::fs::write(&db, b"not read").unwrap();
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read(&db).is_ok();
+    let opened: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = opened.clone();
+    let services = Services {
+        png: None,
+        local_places: Some(Vec::new()),
+        open_url: Some(Box::new(move |url: &str| {
+            seen.lock().unwrap().push(url.to_string());
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let mut h = Headless::new(LightcraftApp::new(lightcraft_engine::Session::with_demo(), services), [1200.0, 1400.0], 1.0);
+    h.app.run("applePhotos.show", json!({"library": dir.to_string_lossy()})).unwrap();
+    let deadline = std::time::Instant::now() + T;
+    while h.app.photos_task.is_some() && std::time::Instant::now() < deadline {
+        h.step();
+    }
+    let _ = std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644));
+    let _ = std::fs::remove_dir_all(&dir);
+    if readable {
+        return; // run as root: nothing is refused
+    }
+    let access = match &h.app.ui.dialog {
+        Some(crate::state::Dialog::PhotosAccess { access, error }) => {
+            assert!(error.contains("did not allow"), "{error}");
+            access.clone()
+        }
+        other => panic!("no access dialog: {other:?}, toast {:?}", h.app.ui.toast),
+    };
+    assert_eq!(access, "libraryFiles");
+    h.settle(SETTLE);
+    let r = h.request("ui.dialog.confirm", json!({}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    let opened = opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert!(opened[0].starts_with("x-apple.systempreferences:") && opened[0].ends_with("Privacy_AllFiles"), "{opened:?}");
+    assert!(h.app.ui.dialog.is_none(), "the dialog closes once System Settings opens");
+}

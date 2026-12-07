@@ -16,7 +16,11 @@ fn show(s: &mut Session, p: &Value) -> crate::Result<Value> {
     const C: &str = "applePhotos.show";
     let view = view_param(p)?;
     let library = crate::photos_browse::library_param(s, p).map_err(|e| bad(C, e))?;
-    let read = crate::photos_browse::read_view(&library, &view, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| bad(C, e.to_string()))?;
+    let read = crate::photos_browse::read_view(&library, &view, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| match e {
+        // kept as it is: a frontend offers the privacy settings on its kind
+        e @ crate::EngineError::NoAccess { .. } => e,
+        e => bad(C, e.to_string()),
+    })?;
     s.show_photos(read)
 }
 

@@ -68,7 +68,8 @@ pub(crate) fn services(cc: &eframe::CreationContext<'_>, log_file: Option<&std::
         open_all_with: Some(Box::new(editors::open_all_with)),
         check_editor: Some(Box::new(editors::check)),
         open_url: Some(Box::new(|url: &str| {
-            if !url.starts_with("https://") {
+            // (and the System Settings pages that allow reading Apple Photos)
+            if !url.starts_with("https://") && !lightcraft_ui_egui::photos_access::is_settings_url(url) {
                 return Err("only https links are opened".into());
             }
             let status = if cfg!(target_os = "macos") {

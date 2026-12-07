@@ -39,6 +39,7 @@ pub mod menus;
 mod missing_sweep;
 pub mod motion;
 pub mod panels;
+pub mod photos_access;
 pub mod photos_edit;
 pub mod photos_restore;
 pub mod photos_save;

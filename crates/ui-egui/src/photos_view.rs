@@ -19,7 +19,7 @@ use crate::LightcraftApp;
 
 /// A Photos library being read for the sidebar.
 pub struct PhotosTask {
-    rx: Receiver<Result<PhotosRead, String>>,
+    rx: Receiver<Result<PhotosRead, lightcraft_engine::EngineError>>,
     cancel: Arc<AtomicBool>,
     guard: TaskGuard,
 }
@@ -102,7 +102,7 @@ fn read(app: &mut LightcraftApp, library: std::path::PathBuf, view: lightcraft_e
     let (flag, at) = (cancel.clone(), library.clone());
     let worker_view = view.clone();
     std::thread::spawn(move || {
-        let read = lightcraft_engine::photos_browse::read_view(&at, &worker_view, &flag).map_err(|e| e.to_string());
+        let read = lightcraft_engine::photos_browse::read_view(&at, &worker_view, &flag);
         let _ = tx.send(read);
     });
     let label = crate::i18n::tr("Reading Apple Photos");
@@ -131,15 +131,17 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
             return;
         }
-        Err(TryRecvError::Disconnected) => Err(crate::i18n::tr("Reading Apple Photos stopped").to_string()),
+        Err(TryRecvError::Disconnected) => Err(lightcraft_engine::EngineError::Other(crate::i18n::tr("Reading Apple Photos stopped").to_string())),
     };
     let Some(task) = app.photos_task.take() else { return };
     if task.cancel.load(Ordering::Relaxed) || task.guard.is_cancelled() {
         return;
     }
-    let shown = end.and_then(|read| app.session.show_photos(read).map_err(|e| e.to_string()));
-    if let Err(e) = shown {
-        app.toast(ctx, e);
+    match end.and_then(|read| app.session.show_photos(read)) {
+        // macOS refused: say where to allow it, not a toast that goes
+        Err(e) if let lightcraft_engine::ErrorKind::NoAccess(access) = e.kind() => crate::photos_access::offer(app, ctx, access, e.to_string()),
+        Err(e) => app.toast(ctx, e.to_string()),
+        Ok(_) => {}
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

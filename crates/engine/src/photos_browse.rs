@@ -274,6 +274,16 @@ mod native {
         EngineError::Other(e.to_string())
     }
 
+    /// A library read's error: macOS refusing it is [`EngineError::NoAccess`], so the app can say
+    /// where to allow it.
+    fn photos(e: PhotosError) -> EngineError {
+        match e {
+            PhotosError::PermissionDenied(_) => EngineError::NoAccess { access: crate::Access::LibraryFiles, msg: e.to_string() },
+            PhotosError::NotAllowed(_) => EngineError::NoAccess { access: crate::Access::Photos, msg: e.to_string() },
+            e => other(e),
+        }
+    }
+
     /// The System Photo Library's usual place for the user whose home is `home`, if it is there.
     pub fn default_library(home: &Path) -> Option<PathBuf> {
         let path = PhotosLibrary::default_system_path(home);
@@ -296,11 +306,11 @@ mod native {
     /// Read `view` of the library at `library`: its shown assets (not hidden, not in Recently
     /// Deleted) and the library's albums. Read only; `cancel` is looked at between pages.
     pub fn read_view(library: &Path, view: &PhotosView, cancel: &AtomicBool) -> crate::Result<PhotosRead> {
-        let lib = PhotosLibrary::at(library).map_err(other)?;
-        let source = SqliteSource::open(&lib, cancel).map_err(other)?;
+        let lib = PhotosLibrary::at(library).map_err(photos)?;
+        let source = SqliteSource::open(&lib, cancel).map_err(photos)?;
         let shown = |a: &PhotosAsset| !a.hidden && !a.trashed && (*view != PhotosView::Favourites || a.favourite);
-        let all_albums = source.albums().map_err(other)?;
-        let in_albums = albums_by_asset(&source, &all_albums).map_err(other)?;
+        let all_albums = source.albums().map_err(photos)?;
+        let in_albums = albums_by_asset(&source, &all_albums).map_err(photos)?;
         let mut items = Vec::new();
         let mut take = |assets: Vec<PhotosAsset>| {
             items.extend(
@@ -313,16 +323,16 @@ mod native {
                     if cancel.load(Ordering::Relaxed) {
                         return Err(other("reading the Photos library was cancelled"));
                     }
-                    take(source.assets(start, PAGE).map_err(other)?);
+                    take(source.assets(start, PAGE).map_err(photos)?);
                 }
             }
             PhotosView::Album { uuid } => {
-                let members = source.album_assets(uuid).map_err(other)?.ok_or_else(|| other(format!("no album {uuid} in this Photos library")))?;
+                let members = source.album_assets(uuid).map_err(photos)?.ok_or_else(|| other(format!("no album {uuid} in this Photos library")))?;
                 for chunk in members.chunks(PAGE) {
                     if cancel.load(Ordering::Relaxed) {
                         return Err(other("reading the Photos library was cancelled"));
                     }
-                    let mut found = source.assets_by_uuid(chunk).map_err(other)?;
+                    let mut found = source.assets_by_uuid(chunk).map_err(photos)?;
                     take(chunk.iter().filter_map(|u| found.remove(u)).collect());
                 }
             }
