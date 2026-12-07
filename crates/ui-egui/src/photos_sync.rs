@@ -141,16 +141,18 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
         return;
     }
     if let Some((job, asked, end)) = app.photos_sync.found.take() {
-        if let Some(text) = apply(app, &job, asked, end) {
-            app.toast(ctx, text);
+        match apply(app, &job, asked, end) {
+            Some(Ok(text)) => app.toast(ctx, text),
+            Some(Err(why)) => crate::photos_access::photos_failed(app, ctx, why),
+            None => {}
         }
         start_next(app);
         ctx.request_repaint();
     }
 }
 
-/// Apply a finished check; what to say about it, if anything.
-fn apply(app: &mut LightcraftApp, job: &PhotosSyncJob, asked: bool, end: Result<SyncFound, String>) -> Option<String> {
+/// Apply a finished check; what to say about it, if anything (`Err`: why it failed).
+fn apply(app: &mut LightcraftApp, job: &PhotosSyncJob, asked: bool, end: Result<SyncFound, String>) -> Option<Result<String, String>> {
     let made = match &end {
         Ok(SyncFound::NewVersion { path, .. }) => Some(path.clone()),
         _ => None,
@@ -165,17 +167,17 @@ fn apply(app: &mut LightcraftApp, job: &PhotosSyncJob, asked: bool, end: Result<
     });
     let tr = crate::i18n::tr;
     match adopted {
-        Ok(Adopted::NewVersion { snapshot: Some(name), .. }) => Some(format!(
+        Ok(Adopted::NewVersion { snapshot: Some(name), .. }) => Some(Ok(format!(
             "{} {} ({} “{name}”)",
             tr("Brought in the edit from Apple Photos:"),
             job.file_name,
             tr("your changes since the last save are in the snapshot")
-        )),
-        Ok(Adopted::NewVersion { .. }) => Some(format!("{} {}", tr("Brought in the edit from Apple Photos:"), job.file_name)),
-        Ok(Adopted::InStep) => asked.then(|| format!("{} {}", tr("Already in step with Apple Photos:"), job.file_name)),
+        ))),
+        Ok(Adopted::NewVersion { .. }) => Some(Ok(format!("{} {}", tr("Brought in the edit from Apple Photos:"), job.file_name))),
+        Ok(Adopted::InStep) => asked.then(|| Ok(format!("{} {}", tr("Already in step with Apple Photos:"), job.file_name))),
         Err(e) => {
             log::info!("checking Apple Photos: {e}");
-            asked.then_some(e)
+            asked.then_some(Err(e))
         }
     }
 }

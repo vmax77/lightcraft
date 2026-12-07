@@ -239,6 +239,14 @@ command's error and can open the page with `applePhotos.openPrivacySettings {acc
 (`"photos"` opens Privacy & Security › Photos, which saving edits through PhotoKit needs). The desktop app opens
 only these two System Settings pages besides `https://` links. If another dialog is open, a toast says it instead.
 
+Saving edits to Photos, reading them back, syncing and downloading an original from iCloud go through PhotoKit,
+which needs LightCraft allowed in Privacy & Security › **Photos**. When one of these fails while that access is
+turned off, the same dialog opens on that page, with the steps to set LightCraft to Full Access, instead of a
+toast. `applePhotos.saveEdit`, `applePhotos.restoreEdit` and `applePhotos.sync` keep the refusal as its own error
+kind (`EngineError::NoAccess`), not a plain message, and agents can open the page with
+`applePhotos.openPrivacySettings {access: "photos"}`. Access forbidden by a policy (parental controls, device management) is not something
+you can change there, so it stays a message.
+
 ### A library on a disk that isn't connected
 
 A library kept on an external disk or a share can be away. Opening it then says why:

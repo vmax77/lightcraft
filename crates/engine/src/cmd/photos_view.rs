@@ -11,6 +11,15 @@ fn view_param(p: &Value) -> Result<PhotosView, crate::EngineError> {
     PhotosView::from_params(p).map_err(|e| bad("applePhotos.show", e))
 }
 
+/// A failure of command `c` through PhotoKit: [`crate::EngineError::NoAccess`] when the person
+/// turned off access to Photos, so a frontend can offer the privacy settings on its kind.
+fn through_photos(c: &str, e: crate::EngineError) -> crate::EngineError {
+    match e {
+        crate::EngineError::Other(msg) if crate::Access::photos_turned_off() => crate::EngineError::NoAccess { access: crate::Access::Photos, msg },
+        e => bad(c, e.to_string()),
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn show(s: &mut Session, p: &Value) -> crate::Result<Value> {
     const C: &str = "applePhotos.show";
@@ -79,7 +88,7 @@ fn save_edit(s: &mut Session, p: &Value) -> crate::Result<Value> {
     let mut photos = crate::photos_sync::NoPhotos;
     #[cfg(target_arch = "wasm32")]
     let mut save = |_: &str, _: &std::path::Path, _: &[u8]| -> Result<(), String> { Err("Apple Photos is only available on macOS".into()) };
-    let (saved, skipped) = s.save_photos_edits(&ids, &mut save, &mut photos).map_err(|e| bad(C, e.to_string()))?;
+    let (saved, skipped) = s.save_photos_edits(&ids, &mut save, &mut photos).map_err(|e| through_photos(C, e))?;
     Ok(json!({
         "saved": saved.iter().map(|id| id.0).collect::<Vec<_>>(),
         "skipped": skipped.iter().map(|k| json!({"id": k.id.0, "why": k.why})).collect::<Vec<_>>(),
@@ -97,7 +106,7 @@ fn restore_edit(s: &mut Session, p: &Value) -> crate::Result<Value> {
     let mut read = crate::photos_restore::photokit_read(&cancel, &mut progress);
     #[cfg(target_arch = "wasm32")]
     let mut read = |_: &str| -> Result<Option<(String, Vec<u8>)>, String> { Err("Apple Photos is only available on macOS".into()) };
-    let (restored, skipped) = s.restore_photos_edits(&ids, &mut read).map_err(|e| bad(C, e.to_string()))?;
+    let (restored, skipped) = s.restore_photos_edits(&ids, &mut read).map_err(|e| through_photos(C, e))?;
     Ok(json!({
         "restored": restored.iter().map(|id| id.0).collect::<Vec<_>>(),
         "skipped": skipped.iter().map(|k| json!({"id": k.id.0, "why": k.why})).collect::<Vec<_>>(),
@@ -115,7 +124,7 @@ fn sync(s: &mut Session, p: &Value) -> crate::Result<Value> {
     let mut photos = crate::photos_sync::PhotoKitAccess { cancel: &cancel, progress: &mut progress };
     #[cfg(target_arch = "wasm32")]
     let mut photos = crate::photos_sync::NoPhotos;
-    let done = s.sync_photos_items(&ids, &mut photos).map_err(|e| bad(C, e.to_string()))?;
+    let done = s.sync_photos_items(&ids, &mut photos).map_err(|e| through_photos(C, e))?;
     let row = |(id, a): &(lightcraft_catalog::PhotoId, crate::photos_sync::Adopted)| match a {
         crate::photos_sync::Adopted::InStep => json!({"id": id.0, "changed": false}),
         crate::photos_sync::Adopted::NewVersion { kept, snapshot } => {

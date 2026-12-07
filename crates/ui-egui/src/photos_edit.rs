@@ -162,7 +162,12 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
     });
     if let Err(e) = adopted {
         app.photos_edit.failed.insert(copy.id);
-        app.toast(ctx, e);
+        if copy.in_icloud() {
+            // only a download from iCloud goes through PhotoKit
+            crate::photos_access::photos_failed(app, ctx, e);
+        } else {
+            app.toast(ctx, e);
+        }
     }
     start_next(app);
     ctx.request_repaint();

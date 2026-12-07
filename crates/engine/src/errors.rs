@@ -39,6 +39,20 @@ impl Access {
     pub fn from_name(name: &str) -> Option<Self> {
         [Self::LibraryFiles, Self::Photos].into_iter().find(|a| a.name() == name)
     }
+
+    /// Whether the person turned off LightCraft's access to Photos (Privacy & Security › Photos),
+    /// so a save, sync or iCloud download that failed through PhotoKit failed for that, and a
+    /// frontend can say where to turn it back on. Never asks; false where there is no PhotoKit, and
+    /// when a policy forbids access (nothing the person can change).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn photos_turned_off() -> bool {
+        lightcraft_photokit::access().is_ok_and(|a| a == lightcraft_photokit::Access::Denied)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn photos_turned_off() -> bool {
+        false
+    }
 }
 
 /// The kind of an [`EngineError`] (or of an error a frontend raised itself: [`ErrorKind::Other`]).

@@ -34,6 +34,16 @@ pub fn offer(app: &mut LightcraftApp, ctx: &egui::Context, access: Access, error
     }
 }
 
+/// Say `text`, why a save, sync or iCloud download through PhotoKit failed: in the dialog when the
+/// person turned off LightCraft's access to Photos, else in a toast.
+pub fn photos_failed(app: &mut LightcraftApp, ctx: &egui::Context, text: String) {
+    if Access::photos_turned_off() {
+        offer(app, ctx, Access::Photos, text);
+    } else {
+        app.toast(ctx, text);
+    }
+}
+
 /// `applePhotos.openPrivacySettings {access?: "libraryFiles" | "photos"}`: open that page of
 /// System Settings (default: libraryFiles).
 pub fn open_settings(app: &mut LightcraftApp, p: &Value) -> Result<Value, String> {

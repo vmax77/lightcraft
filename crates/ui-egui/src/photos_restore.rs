@@ -93,7 +93,11 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
     };
     let Some(Running { skipped, .. }) = app.photos_restore.take() else { return };
     let text = match found {
-        Err(e) => e,
+        Err(e) => {
+            crate::photos_access::photos_failed(app, ctx, e);
+            ctx.request_repaint();
+            return;
+        }
         Ok(found) => {
             let mut not_lightcraft = skipped.len();
             let mut settings = Vec::new();

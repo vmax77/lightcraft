@@ -189,7 +189,11 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
             crate::i18n::tr_format!("Saved {n} edits to Apple Photos; {m} not saved: {why}", n = saved.len(), m = failed.len(), why = first)
         }
     };
-    app.toast(ctx, text);
+    if failed.is_empty() {
+        app.toast(ctx, text);
+    } else {
+        crate::photos_access::photos_failed(app, ctx, text);
+    }
     start_next(app);
     ctx.request_repaint();
 }
