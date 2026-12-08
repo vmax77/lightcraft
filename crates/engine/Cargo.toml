@@ -48,10 +48,13 @@ harfrust = { version = "0.13", default-features = false, features = ["std"] }
 unicode-normalization = "0.1"
 unicode-segmentation = "1.13"
 lightcraft-segment = { workspace = true, optional = true }
+# capture-time parsing for face recognition; HTTP dates of map tiles (map/http_date.rs)
 chrono = { workspace = true }
 
 # model downloads run natively only (the web build fetches no models)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The agent settings (Settings › AI Agents) the app and `lightcraft-cli mcp` share.
+craft-control = { workspace = true }
 lightcraft-fetch = { workspace = true }
 jiff = { workspace = true }
 # Apple's binary property lists (Photos' stored place names); MIT, pure Rust.
@@ -60,6 +63,9 @@ plist = "1.10"
 lightcraft-photokit = { workspace = true }
 # free space of the drive holding the preview cache (the low-disk alert; pure Rust: rustix / windows-sys)
 fs4 = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = { workspace = true }
 
 [features]
 # AI masks with SAM 3 (Object / Describe). Off for the web and CLI builds.

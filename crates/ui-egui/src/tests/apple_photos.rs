@@ -610,8 +610,8 @@ fn the_export_dialog_picks_a_photos_album_inside_a_folder() {
         _ => panic!("no export dialog"),
     };
     assert_eq!(opts(&h), (true, String::new(), String::new()));
-    assert!(has(&h, "exportPhotosAlbum"), "the albums can be picked");
-    click(&mut h, "exportPhotosAlbum");
+    assert!(has(&h, "combo:exportPhotosAlbum"), "the albums can be picked");
+    click(&mut h, "combo:exportPhotosAlbum");
     // albums by path, sorted; folders are no choice
     let text = h.painted_text();
     // the popup is painted last: what follows its first entry
@@ -623,7 +623,7 @@ fn the_export_dialog_picks_a_photos_album_inside_a_folder() {
     if let Some(crate::state::Dialog::Export { opts, .. }) = &h.app.ui.dialog {
         assert_eq!(opts.to_json()["photosAlbumId"], "H");
     }
-    click(&mut h, "exportPhotosAlbum");
+    click(&mut h, "combo:exportPhotosAlbum");
     click(&mut h, "exportPhotosAlbum:byName");
     assert_eq!(opts(&h), (true, String::new(), String::new()), "a folder path is not used as a top-level name");
 }
