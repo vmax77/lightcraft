@@ -15,6 +15,8 @@ struct ContentView: View {
     @State private var tab = EditTab.all.first?.id ?? ""
     /// The control whose slider is shown (nil = the tab's first).
     @State private var selected: String?
+    /// Whether the photo is edited in HDR: the preview and the saved file then carry HDR.
+    @State private var hdr = false
     @State private var busy = false
     @State private var status: String?
 
@@ -67,6 +69,7 @@ struct ContentView: View {
                 ZStack {
                     if let preview {
                         Image(uiImage: preview).resizable().scaledToFit()
+                            .allowedDynamicRange(hdr ? .high : .standard)
                     } else {
                         ContentUnavailableView("Opening…", systemImage: "photo")
                     }
@@ -109,8 +112,9 @@ struct ContentView: View {
     /// The current tab's groups, each with the controls it shows.
     private var groups: [(title: String?, items: [Control])] {
         let current = EditTab.all.first { $0.id == tab }
+        if current?.hdrSwitch == true && !hdr { return [] }
         return (current?.groups ?? []).compactMap { g in
-            let items = controls.filter { $0.section == g.section && !g.exclude.contains($0.id) }
+            let items = controls.filter { g.shows($0) }
             return items.isEmpty ? nil : (g.title, items)
         }
     }
@@ -119,7 +123,17 @@ struct ContentView: View {
     private var controlPanel: some View {
         let all = groups.flatMap(\.items)
         let current = all.first { $0.id == selected } ?? all.first
+        let showSwitch = EditTab.all.first { $0.id == tab }?.hdrSwitch == true
         return VStack(spacing: 10) {
+            if showSwitch {
+                Toggle("HDR", isOn: Binding(get: { hdr }, set: { on in Task { await setHDR(on) } }))
+                    .disabled(busy)
+                    .padding(.horizontal)
+                if !hdr {
+                    Text("Off: the photo is edited and saved in SDR.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .bottom, spacing: 12) {
@@ -180,6 +194,7 @@ struct ContentView: View {
             asset = a
             engine = e
             status = url.lastPathComponent
+            hdr = try await e.hdrEnabled()
             try await loadValues()
             await render()
         } catch {
@@ -205,8 +220,28 @@ struct ContentView: View {
                 try await engine.setControl(id, v)
                 sent[id] = v
             }
-            let jpeg = try await engine.renderJPEG(longEdge: previewEdge)
-            if target == values { preview = UIImage(data: jpeg) }
+            let jpeg = try await engine.render(longEdge: Int(previewEdge), quality: 90, hdr: hdr)
+            if target == values { preview = Self.image(jpeg, hdr: hdr) }
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    /// Decodes the preview; in HDR, with its gain map so HDR screens show the highlights.
+    private static func image(_ jpeg: Data, hdr: Bool) -> UIImage? {
+        guard hdr else { return UIImage(data: jpeg) }
+        var config = UIImageReader.Configuration()
+        config.prefersHighDynamicRange = true
+        return UIImageReader(configuration: config).image(data: jpeg)
+    }
+
+    private func setHDR(_ on: Bool) async {
+        guard let engine else { return }
+        do {
+            try await engine.setHDR(on)
+            hdr = on
+            try await loadValues()
+            await render()
         } catch {
             status = error.localizedDescription
         }
@@ -216,6 +251,7 @@ struct ContentView: View {
         guard let engine else { return }
         do {
             try await engine.reset()
+            hdr = try await engine.hdrEnabled()
             try await loadValues()
             await render()
         } catch {
@@ -229,7 +265,7 @@ struct ContentView: View {
         defer { busy = false }
         await render()
         do {
-            let jpeg = try await engine.renderJPEG(longEdge: 0, quality: 92)
+            let jpeg = try await engine.render(longEdge: nil, quality: 92, hdr: hdr)
             let changed = values.filter { id, v in controls.first { $0.id == id }?.default != v }
             try await PhotoLibrary.saveEdit(to: asset, jpeg: jpeg, settings: changed)
             status = "Saved to Photos."

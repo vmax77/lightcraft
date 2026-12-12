@@ -57,6 +57,32 @@ actor Engine {
         _ = try command("develop.reset")
     }
 
+    /// Renders a JPEG through the export path: `longEdge` nil = full size; `hdr` adds an HDR gain
+    /// map when the photo is edited in HDR.
+    func render(longEdge: Int?, quality: Int, hdr: Bool) throws -> Data {
+        var params: [String: Any] = ["format": "jpg", "quality": quality, "hdr": hdr]
+        if let longEdge { params["longEdge"] = longEdge }
+        let json = try JSONSerialization.data(withJSONObject: params)
+        let text = String(decoding: json, as: UTF8.self)
+        var len = 0
+        guard let bytes = text.withCString({ lc_editor_render(editor, $0, &len) }) else {
+            throw EngineError.last("Could not render the photo.")
+        }
+        defer { lc_bytes_free(bytes, len) }
+        return Data(bytes: bytes, count: len)
+    }
+
+    /// Whether the photo is edited in HDR (`develop.hdr`).
+    func hdrEnabled() throws -> Bool {
+        let any = try JSONSerialization.jsonObject(with: command("develop.get"))
+        let hdr = (any as? [String: Any])?["hdr"] as? [String: Any]
+        return (hdr?["enabled"] as? Bool) ?? false
+    }
+
+    func setHDR(_ on: Bool) throws {
+        _ = try command("develop.hdr", ["enabled": on])
+    }
+
     /// JPEG bytes, `longEdge` pixels on the longest side (0 = full size).
     func renderJPEG(longEdge: UInt32, quality: UInt8 = 90) throws -> Data {
         var len = 0

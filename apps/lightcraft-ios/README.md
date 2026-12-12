@@ -10,6 +10,9 @@ engine (`develop.controls`), the same specs the desktop sliders use. A tab is on
 to reset it, or tap its number to type a value. One slider shows at a time: scroll the strip of controls
 sideways and tap one to show its slider; **Reset** resets the whole photo.
 
+The **HDR** tab turns HDR editing on or off (the desktop's HDR switch). On, it shows HDR Headroom and the
+SDR Rendition sliders, the preview is an HDR JPEG (gain map), and Save writes one.
+
 This is not for upstream: `AGENTS.md` says native Craft apps are Rust only, and this app's UI is Swift.
 
 ## Layout

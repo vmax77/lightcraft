@@ -59,7 +59,25 @@ impl Editor {
         if long_edge > 0 {
             p["longEdge"] = json!(long_edge.min(MAX_LONG_EDGE));
         }
-        let o = ExportOptions::from_params(&p).map_err(|e| e.to_string())?;
+        self.export(&p)
+    }
+
+    /// Render the photo with export options given as JSON, as `app.export` takes them (e.g.
+    /// `{"format": "jpg", "longEdge": 1600, "hdr": true}`: a JPEG with an HDR gain map when the photo
+    /// is edited in HDR). The format defaults to JPEG.
+    pub fn render(&mut self, params: &str) -> Result<Vec<u8>, String> {
+        let mut p: serde_json::Value =
+            if params.trim().is_empty() { json!({}) } else { serde_json::from_str(params).map_err(|e| format!("render: bad options: {e}"))? };
+        let obj = p.as_object_mut().ok_or("render: the options must be a JSON object")?;
+        obj.entry("format").or_insert(json!("jpg"));
+        if let Some(n) = obj.get("longEdge").and_then(serde_json::Value::as_u64) {
+            obj.insert("longEdge".into(), json!(n.min(u64::from(MAX_LONG_EDGE))));
+        }
+        self.export(&p)
+    }
+
+    fn export(&mut self, p: &serde_json::Value) -> Result<Vec<u8>, String> {
+        let o = ExportOptions::from_params(p).map_err(|e| e.to_string())?;
         export_photo(&mut self.session, self.id, &o, 1).map(|e| e.bytes)
     }
 }
@@ -100,6 +118,21 @@ mod tests {
         assert_eq!(value_of(&mut ed, "effects.clarity"), Some(0.0));
         assert!(ed.command("develop.set", "{not json").is_err());
         assert!(ed.command("no.such.command", "").is_err());
+    }
+
+    #[test]
+    fn hdr_render_adds_a_gain_map_only_in_hdr() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/images/ba-earthrise.jpg");
+        let mut ed = Editor::open(path).unwrap();
+        let has_gain_map = |b: &[u8]| b.windows(5).any(|w| w == b"hdrgm") || b.windows(9).any(|w| w == b"urn:iso:s");
+        let sdr = ed.render(r#"{"longEdge": 256, "hdr": true}"#).unwrap();
+        assert!(!has_gain_map(&sdr), "not edited in HDR: a plain JPEG");
+        ed.command("develop.hdr", r#"{"enabled": true}"#).unwrap();
+        ed.command("develop.set", r#"{"control": "light.exposure", "value": 1.5}"#).unwrap();
+        let hdr = ed.render(r#"{"longEdge": 256, "hdr": true}"#).unwrap();
+        assert_eq!(hdr.get(..2), Some(&[0xFF, 0xD8][..]), "a JPEG");
+        assert!(has_gain_map(&hdr), "edited in HDR: the JPEG carries a gain map");
+        assert!(ed.render("[1]").is_err());
     }
 
     #[test]

@@ -29,13 +29,21 @@ struct EditTab: Identifiable, Hashable {
         let section: String
         /// Controls of the section left out on iPhone (e.g. AI Denoise, not in this build).
         var exclude: Set<String> = []
+        /// When set, only these controls of the section.
+        var only: Set<String>? = nil
+
+        func shows(_ c: Control) -> Bool {
+            c.section == section && !exclude.contains(c.id) && (only?.contains(c.id) ?? true)
+        }
     }
 
     let id: String
     let title: String
     let systemImage: String
     let groups: [Group]
+    /// The tab starts with the HDR on/off switch, and shows its groups only while HDR is on.
+    var hdrSwitch = false
 
     /// The tabs, in the desktop app's order. Each tab is defined in Tabs/<Name>Tab.swift.
-    static let all: [EditTab] = [.light]
+    static let all: [EditTab] = [.light, .hdr]
 }
