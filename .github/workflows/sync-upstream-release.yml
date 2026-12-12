@@ -1,5 +1,7 @@
-# Fork-only: keeps this fork's `release` branch in step with
-# storytold/lightcraft `release`. Not meant for upstream.
+# Fork-only: keeps this fork in step with storytold/lightcraft `release`.
+#   - fork `release` <- upstream `release` (GitHub's merge-upstream API)
+#   - fork `main`    <- upstream `release` (git merge; main also holds fork-only files)
+# Not meant for upstream.
 name: Sync release from upstream
 
 on:
@@ -9,17 +11,39 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
 jobs:
   sync:
     # Guard: only run in the fork, so it never fires if this file reaches upstream.
     if: github.repository == 'vmax77/lightcraft'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
+    env:
+      # Fine-grained token: this repo only, Contents + Workflows read/write.
+      # The default GITHUB_TOKEN can't push upstream changes to workflow files.
+      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
     steps:
       - name: Sync release branch
-        env:
-          # Fine-grained token: this repo only, Contents + Workflows read/write.
-          # The default GITHUB_TOKEN can't push upstream changes to workflow files.
-          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+        run: gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=release
+
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+
+      - name: Merge upstream release into main
         run: |
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=release
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch https://github.com/storytold/lightcraft.git release
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "main already has upstream release"; exit 0
+          fi
+          # Stops (fails the run) on a conflict instead of guessing.
+          git merge --no-edit -m "Merge upstream release into main" FETCH_HEAD
+          git push origin HEAD:main
