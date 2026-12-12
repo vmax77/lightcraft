@@ -34,6 +34,29 @@ actor Engine {
         }
     }
 
+    /// Runs an engine command by id (as the CLI and MCP do) and returns its JSON result.
+    func command(_ id: String, _ params: [String: Any] = [:]) throws -> Data {
+        let json = try JSONSerialization.data(withJSONObject: params)
+        let text = String(decoding: json, as: UTF8.self)
+        let out = id.withCString { idp in text.withCString { pp in lc_editor_command(editor, idp, pp) } }
+        guard let out else { throw EngineError.last("\(id) failed.") }
+        defer { lc_string_free(out) }
+        return Data(String(cString: out).utf8)
+    }
+
+    /// Every slider, with its range, default and current value.
+    func controls() throws -> [Control] {
+        try JSONDecoder().decode([Control].self, from: command("develop.controls"))
+    }
+
+    func setControl(_ id: String, _ value: Double) throws {
+        _ = try command("develop.set", ["control": id, "value": value])
+    }
+
+    func reset() throws {
+        _ = try command("develop.reset")
+    }
+
     /// JPEG bytes, `longEdge` pixels on the longest side (0 = full size).
     func renderJPEG(longEdge: UInt32, quality: UInt8 = 90) throws -> Data {
         var len = 0

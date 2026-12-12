@@ -17,6 +17,10 @@ void lc_editor_free(LcEditor *editor);
 // Exposure in stops, -5 to 5. false on failure.
 bool lc_editor_set_exposure(LcEditor *editor, double stops);
 
+// Run an engine command (e.g. "develop.controls", "develop.set", "develop.reset") with JSON params
+// (NULL = {}). Returns its JSON result, free with lc_string_free. NULL on failure.
+char *lc_editor_command(LcEditor *editor, const char *id, const char *params);
+
 // JPEG of the photo, long_edge pixels on its longest side (0 = full size). NULL on failure.
 uint8_t *lc_editor_render_jpeg(LcEditor *editor, uint32_t long_edge, uint8_t quality, size_t *out_len);
 void lc_bytes_free(uint8_t *ptr, size_t len);

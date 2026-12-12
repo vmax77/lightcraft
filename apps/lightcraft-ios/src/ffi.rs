@@ -76,6 +76,32 @@ pub unsafe extern "C" fn lc_editor_set_exposure(editor: *mut Editor, stops: f64)
     })
 }
 
+/// Run the engine command `id` with JSON `params` (null or empty = `{}`) on the open photo. Returns
+/// its JSON result (free with `lc_string_free`), or null on failure (see `lc_last_error`).
+///
+/// # Safety
+/// `editor` as for `lc_editor_set_exposure`; `id` a valid NUL-terminated string; `params` null or one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lc_editor_command(editor: *mut Editor, id: *const c_char, params: *const c_char) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        if id.is_null() {
+            return Err("no command given".into());
+        }
+        // SAFETY: non-null and, by this function's contract, a valid NUL-terminated string.
+        let id = unsafe { CStr::from_ptr(id) }.to_str().map_err(|_| "the command is not UTF-8".to_string())?;
+        let params = if params.is_null() {
+            ""
+        } else {
+            // SAFETY: non-null and, by this function's contract, a valid NUL-terminated string.
+            unsafe { CStr::from_ptr(params) }.to_str().map_err(|_| "the parameters are not UTF-8".to_string())?
+        };
+        // SAFETY: null or a live, exclusively used editor (this function's contract).
+        let ed = unsafe { editor.as_mut() }.ok_or("no editor")?;
+        let out = ed.command(id, params)?;
+        CString::new(out).map(CString::into_raw).map_err(|_| "the result has a NUL byte".to_string())
+    })
+}
+
 /// Render the photo as a JPEG, `long_edge` pixels on its longest side (0 = full size). Returns
 /// the bytes and writes their count to `out_len`; free them with `lc_bytes_free`. Null on failure.
 ///
@@ -112,7 +138,7 @@ pub extern "C" fn lc_last_error() -> *mut c_char {
     LAST_ERROR.with(|e| e.borrow_mut().take()).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
-/// Free a string from `lc_last_error`. Null does nothing.
+/// Free a string from `lc_last_error` or `lc_editor_command`. Null does nothing.
 ///
 /// # Safety
 /// `s` is null or from `lc_last_error`, freed once.
@@ -146,6 +172,8 @@ mod tests {
             assert!(lc_editor_open(std::ptr::null()).is_null());
             assert!(take_error().is_some());
             assert!(!lc_editor_set_exposure(std::ptr::null_mut(), 1.0));
+            assert!(lc_editor_command(std::ptr::null_mut(), c"develop.controls".as_ptr(), std::ptr::null()).is_null());
+            assert_eq!(take_error().as_deref(), Some("no editor"));
             let mut len = 0usize;
             assert!(lc_editor_render_jpeg(std::ptr::null_mut(), 100, 90, &mut len).is_null());
             lc_editor_free(std::ptr::null_mut());

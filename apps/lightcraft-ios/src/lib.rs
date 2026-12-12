@@ -43,6 +43,16 @@ impl Editor {
         self.session.execute("develop.set", &json!({"control": "light.exposure", "value": v})).map(|_| ()).map_err(|e| e.to_string())
     }
 
+    /// Run an engine command by id with JSON `params` (as the CLI, MCP and control channel do) on
+    /// the open photo, and return its result as JSON. Examples: `develop.controls` (every slider with
+    /// range, default and current value), `develop.set` `{"control": id, "value": v}`, `develop.reset`.
+    pub fn command(&mut self, id: &str, params: &str) -> Result<String, String> {
+        let p: serde_json::Value =
+            if params.trim().is_empty() { json!({}) } else { serde_json::from_str(params).map_err(|e| format!("{id}: bad parameters: {e}"))? };
+        let r = self.session.execute(id, &p).map_err(|e| e.to_string())?;
+        serde_json::to_string(&r).map_err(|e| e.to_string())
+    }
+
     /// Render the photo with its current settings as a JPEG. `long_edge` 0 means full size.
     pub fn render_jpeg(&mut self, long_edge: u32, quality: u8) -> Result<Vec<u8>, String> {
         let mut p = json!({"format": "jpg", "quality": quality.clamp(1, 100)});
@@ -73,6 +83,23 @@ mod tests {
         let after = ed.render_jpeg(256, 90).unwrap();
         assert_ne!(before, after, "Exposure +2 changes the render");
         ed.set_exposure(f64::NAN).unwrap();
+    }
+
+    #[test]
+    fn commands_list_controls_set_one_and_reset() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/images/ba-earthrise.jpg");
+        let mut ed = Editor::open(path).unwrap();
+        let value_of = |ed: &mut Editor, id: &str| {
+            let list: serde_json::Value = serde_json::from_str(&ed.command("develop.controls", "").unwrap()).unwrap();
+            list.as_array().unwrap().iter().find(|c| c["id"] == id).map(|c| c["value"].as_f64().unwrap())
+        };
+        assert_eq!(value_of(&mut ed, "effects.clarity"), Some(0.0));
+        ed.command("develop.set", r#"{"control": "effects.clarity", "value": 40}"#).unwrap();
+        assert_eq!(value_of(&mut ed, "effects.clarity"), Some(40.0));
+        ed.command("develop.reset", "").unwrap();
+        assert_eq!(value_of(&mut ed, "effects.clarity"), Some(0.0));
+        assert!(ed.command("develop.set", "{not json").is_err());
+        assert!(ed.command("no.such.command", "").is_err());
     }
 
     #[test]

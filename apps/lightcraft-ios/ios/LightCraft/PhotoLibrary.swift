@@ -42,11 +42,11 @@ enum PhotoLibrary {
     }
 
     /// Saves `jpeg` as the photo's edited version. Photos keeps the original, so Revert works.
-    static func saveEdit(to asset: PHAsset, jpeg: Data, exposure: Double) async throws {
+    static func saveEdit(to asset: PHAsset, jpeg: Data, settings: [String: Double]) async throws {
         let input = try await contentEditingInput(of: asset)
         let output = PHContentEditingOutput(contentEditingInput: input)
-        let settings = try JSONEncoder().encode(["exposure": exposure])
-        output.adjustmentData = PHAdjustmentData(formatIdentifier: adjustmentFormat, formatVersion: "1", data: settings)
+        let data = try JSONEncoder().encode(settings)
+        output.adjustmentData = PHAdjustmentData(formatIdentifier: adjustmentFormat, formatVersion: "2", data: data)
         try jpeg.write(to: output.renderedContentURL)
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest(for: asset).contentEditingOutput = output
