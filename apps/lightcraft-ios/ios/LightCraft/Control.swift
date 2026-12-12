@@ -37,5 +37,5 @@ struct EditTab: Identifiable, Hashable {
     let groups: [Group]
 
     /// The tabs, in the desktop app's order. Each tab is defined in Tabs/<Name>Tab.swift.
-    static let all: [EditTab] = [.light]
+    static let all: [EditTab] = [.light, .optics]
 }
