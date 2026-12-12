@@ -10,8 +10,8 @@ engine (`develop.controls`), the same specs the desktop sliders use. A tab is on
 to reset it, or tap its number to type a value. One slider shows at a time: scroll the strip of controls
 sideways and tap one to show its slider; **Reset** resets the whole photo.
 
-The **Tone Curve** tab draws the renderer's curve as a translucent overlay on the photo; its chevron
-collapses it into the bottom dock, and **Show curve** there opens it again.
+The **Tone Curve** tab slides the renderer's curve up from the tab bar as a translucent square over the
+photo; tap the Tone Curve tab again to slide it down (and up again).
 
 The **HDR** tab turns HDR editing on or off (the desktop's HDR switch). On, it shows HDR Headroom and the
 SDR Rendition sliders, the preview is an HDR JPEG (gain map), and Save writes one.

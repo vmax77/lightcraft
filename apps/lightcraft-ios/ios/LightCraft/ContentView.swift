@@ -17,8 +17,8 @@ struct ContentView: View {
     @State private var selected: String?
     /// Whether the photo is edited in HDR: the preview and the saved file then carry HDR.
     @State private var hdr = false
-    /// The tone curve, refreshed with each render, and whether its overlay is open on the photo
-    /// (closed, it sits as a small button in the bottom dock).
+    /// The tone curve, refreshed with each render, and whether its square panel is up (it slides up
+    /// from the tab bar; tapping the Tone Curve tab again slides it back down).
     @State private var curve: CurveShape?
     @State private var curveOpen = true
     @State private var busy = false
@@ -79,22 +79,6 @@ struct ContentView: View {
                     }
                     if busy { ProgressView() }
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    if tab == "toneCurve", curveOpen, let curve {
-                        ZStack(alignment: .topTrailing) {
-                            CurveGraph(curve: curve).frame(width: 180, height: 180)
-                            Button {
-                                withAnimation(.spring(duration: 0.3)) { curveOpen = false }
-                            } label: {
-                                Image(systemName: "chevron.down.circle.fill")
-                                    .font(.title3).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
-                            }
-                            .padding(6)
-                            .accessibilityLabel("Collapse the curve to the dock")
-                        }
-                        .padding(12)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -103,6 +87,17 @@ struct ContentView: View {
                 }
                 if engine != nil {
                     tabBar
+                        // The curve: a square that slides up from the tab bar, over the photo.
+                        .overlay(alignment: .top) {
+                            if tab == "toneCurve", curveOpen, let curve {
+                                CurveGraph(curve: curve)
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .frame(width: 220)
+                                    .alignmentGuide(.top) { d in d[.bottom] + 8 }
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                            }
+                        }
+                        .zIndex(1)
                     controlPanel
                 }
             }
@@ -115,10 +110,23 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 ForEach(EditTab.all) { t in
                     Button {
-                        tab = t.id
-                        selected = nil
+                        if tab == t.id, t.id == "toneCurve" {
+                            withAnimation(.spring(duration: 0.3)) { curveOpen.toggle() }
+                        } else {
+                            tab = t.id
+                            selected = nil
+                        }
                     } label: {
-                        Label(t.title, systemImage: t.systemImage)
+                        Label {
+                            HStack(spacing: 4) {
+                                Text(t.title)
+                                if t.id == "toneCurve" && tab == t.id {
+                                    Image(systemName: curveOpen ? "chevron.down" : "chevron.up").font(.caption2)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: t.systemImage)
+                        }
                             .font(.subheadline)
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(tab == t.id ? Color.accentColor.opacity(0.2) : Color.clear, in: Capsule())
@@ -172,19 +180,6 @@ struct ContentView: View {
                 .onChange(of: selected) { _, id in
                     if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
                 }
-            }
-            if tab == "toneCurve", !curveOpen, let curve {
-                Button {
-                    withAnimation(.spring(duration: 0.3)) { curveOpen = true }
-                } label: {
-                    HStack(spacing: 8) {
-                        CurveGraph(curve: curve, lineWidth: 1.5).frame(width: 36, height: 36)
-                        Text("Show curve").font(.subheadline)
-                        Image(systemName: "chevron.up")
-                    }
-                }
-                .buttonStyle(.plain)
-                .transition(.opacity)
             }
             if let c = current {
                 ControlRow(control: c, value: binding(c))
