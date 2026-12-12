@@ -1,0 +1,27 @@
+[package]
+name = "lightcraft-ios"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "LightCraft iOS bridge (fork-only proof of concept): a small C interface that the SwiftUI app in ios/ calls to open a photo, set Exposure and render a JPEG. Allowed `unsafe` only in its `ffi` module."
+
+# Opts out of the workspace lints only to keep `unsafe_code = "deny"` overridable for the `ffi`
+# module (the C entry points Swift calls). Same pattern as crates/sysmem.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+
+[lib]
+# staticlib: linked into the iOS app (build-ios.sh packs it as an XCFramework); rlib: for tests.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+lightcraft-engine = { workspace = true }
+serde_json = { workspace = true }

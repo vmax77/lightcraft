@@ -4027,6 +4027,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lightcraft-ios"
+version = "0.21.1"
+dependencies = [
+ "lightcraft-engine",
+ "serde_json",
+]
+
+[[package]]
 name = "lightcraft-lensdb"
 version = "0.21.1"
 dependencies = [
