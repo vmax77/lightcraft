@@ -13,6 +13,8 @@ struct ContentView: View {
     /// Values the engine has, so only changes are sent.
     @State private var sent: [String: Double] = [:]
     @State private var tab = EditTab.all.first?.id ?? ""
+    /// The one slider unlocked by a long press (nil = all locked, the list scrolls).
+    @State private var activeControl: String?
     @State private var busy = false
     @State private var status: String?
 
@@ -90,6 +92,7 @@ struct ContentView: View {
                 ForEach(EditTab.all) { t in
                     Button {
                         tab = t.id
+                        activeControl = nil
                     } label: {
                         Label(t.title, systemImage: t.systemImage)
                             .font(.subheadline)
@@ -122,7 +125,10 @@ struct ContentView: View {
         ControlRow(control: c, value: Binding(
             get: { values[c.id] ?? c.default },
             set: { values[c.id] = c.clamp($0) }
-        ))
+        ), active: activeControl == c.id) {
+            // A long press on the unlocked row locks it again.
+            activeControl = activeControl == c.id ? nil : c.id
+        }
     }
 
     private func open(_ a: PHAsset) async {
@@ -130,6 +136,7 @@ struct ContentView: View {
         preview = nil
         defer { busy = false }
         do {
+            activeControl = nil
             let url = try await PhotoLibrary.copyOriginal(of: a)
             let e = try await Task.detached { try Engine(path: url.path) }.value
             asset = a

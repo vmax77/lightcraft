@@ -7,7 +7,8 @@ Revert works there).
 The edit sliders are grouped in tabs that follow the desktop app's sections. The sliders come from the
 engine (`develop.controls`), the same specs the desktop sliders use. A tab is one file in
 `ios/LightCraft/Tabs/` plus one entry in `EditTab.all` (`ios/LightCraft/Control.swift`). Double-tap a slider's name
-to reset it, or tap its number to type a value; **Reset** resets the whole photo.
+to reset it, or tap its number to type a value. Sliders are locked so the list scrolls: long-press a
+row to unlock its slider (one at a time, long-press again to lock it); **Reset** resets the whole photo.
 
 This is not for upstream: `AGENTS.md` says native Craft apps are Rust only, and this app's UI is Swift.
 
