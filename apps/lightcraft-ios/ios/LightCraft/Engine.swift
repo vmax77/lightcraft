@@ -72,6 +72,13 @@ actor Engine {
         return Data(bytes: bytes, count: len)
     }
 
+    /// The tone curve as the renderer builds it (for the overlay).
+    func curve(samples: UInt32 = 128) throws -> CurveShape {
+        guard let out = lc_editor_curve(editor, samples) else { throw EngineError.last("Could not read the curve.") }
+        defer { lc_string_free(out) }
+        return try JSONDecoder().decode(CurveShape.self, from: Data(String(cString: out).utf8))
+    }
+
     /// Whether the photo is edited in HDR (`develop.hdr`).
     func hdrEnabled() throws -> Bool {
         let any = try JSONSerialization.jsonObject(with: command("develop.get"))

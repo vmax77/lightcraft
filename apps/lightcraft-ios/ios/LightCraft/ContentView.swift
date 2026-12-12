@@ -17,6 +17,10 @@ struct ContentView: View {
     @State private var selected: String?
     /// Whether the photo is edited in HDR: the preview and the saved file then carry HDR.
     @State private var hdr = false
+    /// The tone curve, refreshed with each render, and whether its overlay is open on the photo
+    /// (closed, it sits as a small button in the bottom dock).
+    @State private var curve: CurveShape?
+    @State private var curveOpen = true
     @State private var busy = false
     @State private var status: String?
 
@@ -74,6 +78,23 @@ struct ContentView: View {
                         ContentUnavailableView("Opening…", systemImage: "photo")
                     }
                     if busy { ProgressView() }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if tab == "toneCurve", curveOpen, let curve {
+                        ZStack(alignment: .topTrailing) {
+                            CurveGraph(curve: curve).frame(width: 180, height: 180)
+                            Button {
+                                withAnimation(.spring(duration: 0.3)) { curveOpen = false }
+                            } label: {
+                                Image(systemName: "chevron.down.circle.fill")
+                                    .font(.title3).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                            }
+                            .padding(6)
+                            .accessibilityLabel("Collapse the curve to the dock")
+                        }
+                        .padding(12)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -152,6 +173,19 @@ struct ContentView: View {
                     if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
                 }
             }
+            if tab == "toneCurve", !curveOpen, let curve {
+                Button {
+                    withAnimation(.spring(duration: 0.3)) { curveOpen = true }
+                } label: {
+                    HStack(spacing: 8) {
+                        CurveGraph(curve: curve, lineWidth: 1.5).frame(width: 36, height: 36)
+                        Text("Show curve").font(.subheadline)
+                        Image(systemName: "chevron.up")
+                    }
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+            }
             if let c = current {
                 ControlRow(control: c, value: binding(c))
                     .id(c.id) // a fresh row (and number box) for each control
@@ -220,6 +254,7 @@ struct ContentView: View {
                 try await engine.setControl(id, v)
                 sent[id] = v
             }
+            curve = try? await engine.curve()
             let jpeg = try await engine.render(longEdge: Int(previewEdge), quality: 90, hdr: hdr)
             if target == values { preview = Self.image(jpeg, hdr: hdr) }
         } catch {

@@ -53,6 +53,16 @@ impl Editor {
         serde_json::to_string(&r).map_err(|e| e.to_string())
     }
 
+    /// The parametric tone curve as the renderer builds it, sampled at `samples` + 1 even points
+    /// from 0 to 1 (2..=1024), and its three region splits, as JSON: `{"y": [...], "splits": [...]}`.
+    pub fn curve(&self, samples: u32) -> Result<String, String> {
+        let d = self.session.develop_of(self.id).ok_or("the photo has no settings")?;
+        let model = lightcraft_engine::pipeline::ParametricCurve::new(&d.curve);
+        let n = samples.clamp(2, 1024);
+        let y: Vec<f64> = (0..=n).map(|i| model.at(f64::from(i) / f64::from(n))).collect();
+        serde_json::to_string(&json!({"y": y, "splits": model.splits})).map_err(|e| e.to_string())
+    }
+
     /// Render the photo with its current settings as a JPEG. `long_edge` 0 means full size.
     pub fn render_jpeg(&mut self, long_edge: u32, quality: u8) -> Result<Vec<u8>, String> {
         let mut p = json!({"format": "jpg", "quality": quality.clamp(1, 100)});
@@ -133,6 +143,23 @@ mod tests {
         assert_eq!(hdr.get(..2), Some(&[0xFF, 0xD8][..]), "a JPEG");
         assert!(has_gain_map(&hdr), "edited in HDR: the JPEG carries a gain map");
         assert!(ed.render("[1]").is_err());
+    }
+
+    #[test]
+    fn curve_follows_the_region_sliders() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/images/ba-earthrise.jpg");
+        let mut ed = Editor::open(path).unwrap();
+        let mid = |ed: &Editor| {
+            let v: serde_json::Value = serde_json::from_str(&ed.curve(8).unwrap()).unwrap();
+            assert_eq!(v["y"].as_array().unwrap().len(), 9);
+            assert_eq!(v["splits"].as_array().unwrap().len(), 3);
+            v["y"][4].as_f64().unwrap()
+        };
+        let flat = mid(&ed);
+        assert!((flat - 0.5).abs() < 0.01, "no edit: the identity curve");
+        let id = lightcraft_engine::pipeline::PARAM_AMOUNTS[1];
+        ed.command("develop.set", &json!({"control": id, "value": 60}).to_string()).unwrap();
+        assert!(mid(&ed) > flat + 0.01, "{id} +60 lifts the middle of the curve");
     }
 
     #[test]

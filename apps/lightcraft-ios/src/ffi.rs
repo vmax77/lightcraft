@@ -145,6 +145,21 @@ pub unsafe extern "C" fn lc_editor_render(editor: *mut Editor, params: *const c_
     })
 }
 
+/// The parametric tone curve as JSON (`{"y": [samples + 1 values], "splits": [3 values]}`, all
+/// 0..1); free with `lc_string_free`. Null on failure.
+///
+/// # Safety
+/// `editor` as for `lc_editor_set_exposure`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lc_editor_curve(editor: *mut Editor, samples: u32) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        // SAFETY: null or a live, exclusively used editor (this function's contract).
+        let ed = unsafe { editor.as_mut() }.ok_or("no editor")?;
+        let out = ed.curve(samples)?;
+        CString::new(out).map(CString::into_raw).map_err(|_| "the result has a NUL byte".to_string())
+    })
+}
+
 /// Free bytes from `lc_editor_render_jpeg` or `lc_editor_render`. Null does nothing.
 ///
 /// # Safety
