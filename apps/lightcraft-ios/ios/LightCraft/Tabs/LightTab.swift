@@ -5,9 +5,8 @@ extension EditTab {
         "hdr.sdrShadows", "hdr.sdrWhites", "hdr.sdrClarity",
     ]
 
-    /// Desktop: Light section, with Tone Curve in its flyout.
+    /// Desktop: Light section (its Tone Curve flyout is the Tone Curve tab here).
     static let light = EditTab(id: "light", title: "Light", systemImage: "sun.max", groups: [
         Group(title: nil, section: "light", exclude: hdrControls),
-        Group(title: "Tone Curve", section: "curve"),
     ])
 }

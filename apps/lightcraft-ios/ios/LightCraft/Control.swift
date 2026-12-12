@@ -45,5 +45,5 @@ struct EditTab: Identifiable, Hashable {
     var hdrSwitch = false
 
     /// The tabs, in the desktop app's order. Each tab is defined in Tabs/<Name>Tab.swift.
-    static let all: [EditTab] = [.light, .hdr]
+    static let all: [EditTab] = [.light, .toneCurve, .hdr]
 }
