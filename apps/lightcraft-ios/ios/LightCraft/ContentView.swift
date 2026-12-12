@@ -13,8 +13,8 @@ struct ContentView: View {
     /// Values the engine has, so only changes are sent.
     @State private var sent: [String: Double] = [:]
     @State private var tab = EditTab.all.first?.id ?? ""
-    /// The one slider unlocked by a long press (nil = all locked, the list scrolls).
-    @State private var activeControl: String?
+    /// The control whose slider is shown (nil = the tab's first).
+    @State private var selected: String?
     @State private var busy = false
     @State private var status: String?
 
@@ -79,7 +79,7 @@ struct ContentView: View {
                 }
                 if engine != nil {
                     tabBar
-                    controlList.frame(maxHeight: 280)
+                    controlPanel
                 }
             }
             .padding(.vertical, 8)
@@ -92,7 +92,7 @@ struct ContentView: View {
                 ForEach(EditTab.all) { t in
                     Button {
                         tab = t.id
-                        activeControl = nil
+                        selected = nil
                     } label: {
                         Label(t.title, systemImage: t.systemImage)
                             .font(.subheadline)
@@ -106,29 +106,67 @@ struct ContentView: View {
         }
     }
 
-    private var controlList: some View {
+    /// The current tab's groups, each with the controls it shows.
+    private var groups: [(title: String?, items: [Control])] {
         let current = EditTab.all.first { $0.id == tab }
-        return List {
-            ForEach(current?.groups ?? [], id: \.self) { group in
-                let items = controls.filter { $0.section == group.section && !group.exclude.contains($0.id) }
-                if !items.isEmpty {
-                    Section(group.title ?? "") {
-                        ForEach(items) { c in slider(c) }
-                    }
-                }
-            }
+        return (current?.groups ?? []).compactMap { g in
+            let items = controls.filter { $0.section == g.section && !g.exclude.contains($0.id) }
+            return items.isEmpty ? nil : (g.title, items)
         }
-        .listStyle(.plain)
     }
 
-    private func slider(_ c: Control) -> some View {
-        ControlRow(control: c, value: Binding(
+    /// One slider at a time: scroll the strip of controls sideways, tap one to show its slider.
+    private var controlPanel: some View {
+        let all = groups.flatMap(\.items)
+        let current = all.first { $0.id == selected } ?? all.first
+        return VStack(spacing: 10) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(g.title ?? " ").font(.caption2).foregroundStyle(.secondary)
+                                HStack(spacing: 6) {
+                                    ForEach(g.items) { c in chip(c, on: c.id == current?.id).id(c.id) }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .onChange(of: selected) { _, id in
+                    if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                }
+            }
+            if let c = current {
+                ControlRow(control: c, value: binding(c))
+                    .id(c.id) // a fresh row (and number box) for each control
+                    .padding(.horizontal)
+            }
+        }
+    }
+
+    private func chip(_ c: Control, on: Bool) -> some View {
+        let v = values[c.id] ?? c.default
+        return Button {
+            selected = c.id
+        } label: {
+            VStack(spacing: 2) {
+                Text(c.label).font(.caption).lineLimit(1)
+                Text(c.format(v)).font(.caption2.monospacedDigit())
+                    .foregroundStyle(v == c.default ? Color.secondary : Color.accentColor)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(on ? Color.accentColor.opacity(0.2) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func binding(_ c: Control) -> Binding<Double> {
+        Binding(
             get: { values[c.id] ?? c.default },
             set: { values[c.id] = c.clamp($0) }
-        ), active: activeControl == c.id) {
-            // A long press on the unlocked row locks it again.
-            activeControl = activeControl == c.id ? nil : c.id
-        }
+        )
     }
 
     private func open(_ a: PHAsset) async {
@@ -136,7 +174,7 @@ struct ContentView: View {
         preview = nil
         defer { busy = false }
         do {
-            activeControl = nil
+            selected = nil
             let url = try await PhotoLibrary.copyOriginal(of: a)
             let e = try await Task.detached { try Engine(path: url.path) }.value
             asset = a

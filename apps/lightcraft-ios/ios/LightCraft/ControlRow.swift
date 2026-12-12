@@ -3,15 +3,9 @@ import SwiftUI
 /// One slider on a single line: name, slider, and its value as an editable number.
 /// While the number is being typed, the slider's limits show under the row, and a value outside them
 /// turns red; it is clamped to the limits when entered. Double-tap the name to reset the slider.
-///
-/// Sliders are locked so the list scrolls freely: long-press a row to unlock its slider. Only one
-/// slider is unlocked at a time (the parent keeps which one).
 struct ControlRow: View {
     let control: Control
     @Binding var value: Double
-    /// Whether this row's slider is the one unlocked.
-    let active: Bool
-    let onActivate: () -> Void
     @State private var text = ""
     @FocusState private var editing: Bool
 
@@ -47,8 +41,6 @@ struct ControlRow: View {
                 .frame(width: 104, alignment: .leading)
                 .onTapGesture(count: 2) { value = control.default }
             Slider(value: $value, in: control.min...control.max)
-                .allowsHitTesting(active)
-                .opacity(active ? 1 : 0.45)
             TextField("", text: $text, prompt: Text("\(control.format(control.min))…\(control.format(control.max))"))
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(outOfRange ? Color.red : Color.primary)
@@ -58,13 +50,6 @@ struct ControlRow: View {
                 .focused($editing)
                 .frame(width: 60)
                 .onSubmit(commit)
-        }
-        .padding(.vertical, 2)
-        .background(active ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onLongPressGesture(minimumDuration: 0.35) {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            onActivate()
         }
         .onAppear { text = control.format(value) }
         .onChange(of: value) { _, v in
