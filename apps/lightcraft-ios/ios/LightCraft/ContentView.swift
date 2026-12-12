@@ -79,7 +79,6 @@ struct ContentView: View {
                     }
                     if busy { ProgressView() }
                 }
-                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if let status {
@@ -296,7 +295,10 @@ struct ContentView: View {
         await render()
         do {
             let jpeg = try await engine.render(longEdge: nil, quality: 92, hdr: hdr)
-            let changed = values.filter { id, v in controls.first { $0.id == id }?.default != v }
+            var changed: [String: Double] = [:]
+            for c in controls where values[c.id] != nil && values[c.id] != c.default {
+                changed[c.id] = values[c.id]
+            }
             try await PhotoLibrary.saveEdit(to: asset, jpeg: jpeg, settings: changed)
             status = "Saved to Photos."
         } catch {
