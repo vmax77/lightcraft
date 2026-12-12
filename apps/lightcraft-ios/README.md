@@ -1,13 +1,13 @@
 # LightCraft for iPhone (proof of concept, this fork only)
 
 A SwiftUI iPhone app that edits a photo from the photo library with the LightCraft Rust engine:
-pick a photo, move the sliders, tap **Save** to store the edit in Photos (Photos keeps the original, so
+the main page shows the library as a grid; tap a photo, move the sliders, tap **Save** to store the edit in Photos (Photos keeps the original, so
 Revert works there).
 
 The edit sliders are grouped in tabs that follow the desktop app's sections. The sliders come from the
 engine (`develop.controls`), the same specs the desktop sliders use. A tab is one file in
-`ios/LightCraft/Tabs/` plus one entry in `EditTab.all` (`ios/LightCraft/Control.swift`). Double-tap a slider
-to reset it; **Reset** resets the whole photo.
+`ios/LightCraft/Tabs/` plus one entry in `EditTab.all` (`ios/LightCraft/Control.swift`). Double-tap a slider's name
+to reset it, or tap its number to type a value; **Reset** resets the whole photo.
 
 This is not for upstream: `AGENTS.md` says native Craft apps are Rust only, and this app's UI is Swift.
 

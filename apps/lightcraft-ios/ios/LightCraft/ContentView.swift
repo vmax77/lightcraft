@@ -1,9 +1,9 @@
 import Photos
-import PhotosUI
 import SwiftUI
 
 struct ContentView: View {
-    @State private var pick: PhotosPickerItem?
+    /// The library grid is the main page; it is shown until a photo is opened, and again from Library.
+    @State private var showLibrary = true
     @State private var asset: PHAsset?
     @State private var engine: Engine?
     @State private var preview: UIImage?
@@ -21,12 +21,52 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
+            Group {
+                if showLibrary {
+                    LibraryGrid { a in
+                        showLibrary = false
+                        Task { await open(a) }
+                    }
+                } else {
+                    editor
+                }
+            }
+            .navigationTitle(showLibrary ? "Library" : "Edit")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !showLibrary {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            showLibrary = true
+                        } label: {
+                            Label("Library", systemImage: "square.grid.3x3")
+                        }
+                    }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Reset") { Task { await reset() } }
+                            .disabled(engine == nil || busy)
+                        Button("Save") { Task { await save() } }
+                            .disabled(engine == nil || busy)
+                    }
+                }
+            }
+            // Re-render when the sliders settle: `task(id:)` cancels the previous wait.
+            .task(id: values) {
+                guard engine != nil, values != sent else { return }
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                await render()
+            }
+        }
+    }
+
+    private var editor: some View {
             VStack(spacing: 8) {
                 ZStack {
                     if let preview {
                         Image(uiImage: preview).resizable().scaledToFit()
                     } else {
-                        ContentUnavailableView("No photo", systemImage: "photo", description: Text("Pick a photo to edit."))
+                        ContentUnavailableView("Opening…", systemImage: "photo")
                     }
                     if busy { ProgressView() }
                 }
@@ -41,32 +81,7 @@ struct ContentView: View {
                 }
             }
             .padding(.vertical, 8)
-            .navigationTitle("LightCraft")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    PhotosPicker(selection: $pick, matching: .images, photoLibrary: .shared()) {
-                        Label("Open", systemImage: "photo.on.rectangle")
-                    }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Reset") { Task { await reset() } }
-                        .disabled(engine == nil || busy)
-                    Button("Save") { Task { await save() } }
-                        .disabled(engine == nil || busy)
-                }
-            }
-            .onChange(of: pick) { _, item in
-                Task { await open(item) }
-            }
-            // Re-render when the sliders settle: `task(id:)` cancels the previous wait.
-            .task(id: values) {
-                guard engine != nil, values != sent else { return }
-                try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled else { return }
-                await render()
-            }
-        }
+            .scrollDismissesKeyboard(.immediately)
     }
 
     private var tabBar: some View {
@@ -104,33 +119,17 @@ struct ContentView: View {
     }
 
     private func slider(_ c: Control) -> some View {
-        let binding = Binding(
+        ControlRow(control: c, value: Binding(
             get: { values[c.id] ?? c.default },
             set: { values[c.id] = c.clamp($0) }
-        )
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(c.label)
-                Spacer()
-                Text(c.format(binding.wrappedValue)).monospacedDigit().foregroundStyle(.secondary)
-            }
-            .font(.subheadline)
-            Slider(value: binding, in: c.min...c.max)
-        }
-        // Double-tap a slider to put it back to its default, as on the desktop.
-        .onTapGesture(count: 2) { values[c.id] = c.default }
+        ))
     }
 
-    private func open(_ item: PhotosPickerItem?) async {
-        guard let id = item?.itemIdentifier else { return }
+    private func open(_ a: PHAsset) async {
         busy = true
+        preview = nil
         defer { busy = false }
         do {
-            guard await PhotoLibrary.requestAccess() else {
-                status = "Allow access to Photos in Settings to edit photos."
-                return
-            }
-            let a = try PhotoLibrary.asset(id: id)
             let url = try await PhotoLibrary.copyOriginal(of: a)
             let e = try await Task.detached { try Engine(path: url.path) }.value
             asset = a
