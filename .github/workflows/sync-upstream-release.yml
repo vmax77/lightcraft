@@ -1,0 +1,25 @@
+# Fork-only: keeps this fork's `release` branch in step with
+# storytold/lightcraft `release`. Not meant for upstream.
+name: Sync release from upstream
+
+on:
+  schedule:
+    - cron: "17 18 * * *" # daily, about 5 am Sydney time
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sync:
+    # Guard: only run in the fork, so it never fires if this file reaches upstream.
+    if: github.repository == 'vmax77/lightcraft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sync release branch
+        env:
+          # Fine-grained token: this repo only, Contents + Workflows read/write.
+          # The default GITHUB_TOKEN can't push upstream changes to workflow files.
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=release
