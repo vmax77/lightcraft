@@ -87,24 +87,24 @@ struct ContentView: View {
                     if busy { ProgressView() }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The curve: a square as wide as the screen, at the bottom of the photo area, so it
+                // sits right above the tab bar and never covers the controls. It slides up from there.
+                .overlay(alignment: .bottom) {
+                    if tab == "toneCurve", curveOpen, let curve {
+                        let side = max(width - 16, 100)
+                        CurveGraph(curve: curve, lineWidth: 2.5)
+                            .frame(width: side, height: side)
+                            .padding(.bottom, 4)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .clipped()
 
                 if let status {
                     Text(status).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if engine != nil {
                     tabBar
-                        // The curve: a square as wide as the screen that slides up from the tab bar and
-                        // sits right above it, over the photo.
-                        .overlay(alignment: .top) {
-                            if tab == "toneCurve", curveOpen, let curve {
-                                let side = max(width - 16, 100)
-                                CurveGraph(curve: curve, lineWidth: 2.5)
-                                    .frame(width: side, height: side)
-                                    .alignmentGuide(.top) { d in d[.bottom] + 8 }
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                            }
-                        }
-                        .zIndex(1)
                     controlPanel
                 }
             }
