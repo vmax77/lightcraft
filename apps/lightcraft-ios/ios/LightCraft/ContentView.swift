@@ -1,9 +1,9 @@
 import Photos
-import PhotosUI
 import SwiftUI
 
 struct ContentView: View {
-    @State private var pick: PhotosPickerItem?
+    /// The library grid is the main page; it is shown until a photo is opened, and again from Library.
+    @State private var showLibrary = true
     @State private var asset: PHAsset?
     @State private var engine: Engine?
     @State private var preview: UIImage?
@@ -13,6 +13,14 @@ struct ContentView: View {
     /// Values the engine has, so only changes are sent.
     @State private var sent: [String: Double] = [:]
     @State private var tab = EditTab.all.first?.id ?? ""
+    /// The control whose slider is shown (nil = the tab's first).
+    @State private var selected: String?
+    /// Whether the photo is edited in HDR: the preview and the saved file then carry HDR.
+    @State private var hdr = false
+    /// The tone curve, refreshed with each render, and whether its square panel is up (it slides up
+    /// from the tab bar; tapping the Tone Curve tab again slides it back down).
+    @State private var curve: CurveShape?
+    @State private var curveOpen = true
     @State private var busy = false
     @State private var status: String?
 
@@ -21,43 +29,34 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 8) {
-                ZStack {
-                    if let preview {
-                        Image(uiImage: preview).resizable().scaledToFit()
-                    } else {
-                        ContentUnavailableView("No photo", systemImage: "photo", description: Text("Pick a photo to edit."))
+            Group {
+                if showLibrary {
+                    LibraryGrid { a in
+                        showLibrary = false
+                        Task { await open(a) }
                     }
-                    if busy { ProgressView() }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if let status {
-                    Text(status).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                }
-                if engine != nil {
-                    tabBar
-                    controlList.frame(maxHeight: 280)
+                } else {
+                    editor
                 }
             }
-            .padding(.vertical, 8)
-            .navigationTitle("LightCraft")
+            .navigationTitle(showLibrary ? "Library" : "Edit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    PhotosPicker(selection: $pick, matching: .images, photoLibrary: .shared()) {
-                        Label("Open", systemImage: "photo.on.rectangle")
+                if !showLibrary {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            showLibrary = true
+                        } label: {
+                            Label("Library", systemImage: "square.grid.3x3")
+                        }
+                    }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Reset") { Task { await reset() } }
+                            .disabled(engine == nil || busy)
+                        Button("Save") { Task { await save() } }
+                            .disabled(engine == nil || busy)
                     }
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Reset") { Task { await reset() } }
-                        .disabled(engine == nil || busy)
-                    Button("Save") { Task { await save() } }
-                        .disabled(engine == nil || busy)
-                }
-            }
-            .onChange(of: pick) { _, item in
-                Task { await open(item) }
             }
             // Re-render when the sliders settle: `task(id:)` cancels the previous wait.
             .task(id: values) {
@@ -69,14 +68,75 @@ struct ContentView: View {
         }
     }
 
+    private var editor: some View {
+        GeometryReader { geo in
+            editorBody(width: geo.size.width)
+        }
+    }
+
+    /// `width`: the screen's width, for the curve panel (a square as wide as the screen).
+    private func editorBody(width: CGFloat) -> some View {
+            VStack(spacing: 8) {
+                ZStack {
+                    if let preview {
+                        Image(uiImage: preview).resizable().scaledToFit()
+                            .allowedDynamicRange(hdr ? .high : .standard)
+                    } else {
+                        ContentUnavailableView("Opening…", systemImage: "photo")
+                    }
+                    if busy { ProgressView() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The curve: a square as wide as the screen, at the bottom of the photo area, so it
+                // sits right above the tab bar and never covers the controls. It slides up from there.
+                .overlay(alignment: .bottom) {
+                    if tab == "toneCurve", curveOpen, let curve {
+                        let side = max(width - 16, 100)
+                        CurveEditor(curve: curve, values: values) { id, v in
+                            values[id] = v
+                            selected = id // its chip and slider follow the drag
+                        }
+                        .frame(width: side, height: side)
+                            .padding(.bottom, 4)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .clipped()
+
+                if let status {
+                    Text(status).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if engine != nil {
+                    tabBar
+                    controlPanel
+                }
+            }
+            .padding(.vertical, 8)
+            .scrollDismissesKeyboard(.immediately)
+    }
+
     private var tabBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(EditTab.all) { t in
                     Button {
-                        tab = t.id
+                        if tab == t.id, t.id == "toneCurve" {
+                            withAnimation(.spring(duration: 0.3)) { curveOpen.toggle() }
+                        } else {
+                            tab = t.id
+                            selected = nil
+                        }
                     } label: {
-                        Label(t.title, systemImage: t.systemImage)
+                        Label {
+                            HStack(spacing: 4) {
+                                Text(t.title)
+                                if t.id == "toneCurve" && tab == t.id {
+                                    Image(systemName: curveOpen ? "chevron.down" : "chevron.up").font(.caption2)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: t.systemImage)
+                        }
                             .font(.subheadline)
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(tab == t.id ? Color.accentColor.opacity(0.2) : Color.clear, in: Capsule())
@@ -88,54 +148,130 @@ struct ContentView: View {
         }
     }
 
-    private var controlList: some View {
+    /// The current tab's groups, each with the controls it shows.
+    private var groups: [(title: String?, items: [Control])] {
         let current = EditTab.all.first { $0.id == tab }
-        return List {
-            ForEach(current?.groups ?? [], id: \.self) { group in
-                let items = controls.filter { $0.section == group.section && !group.exclude.contains($0.id) }
-                if !items.isEmpty {
-                    Section(group.title ?? "") {
-                        ForEach(items) { c in slider(c) }
-                    }
-                }
-            }
+        if current?.hdrSwitch == true && !hdr { return [] }
+        return (current?.groups ?? []).compactMap { g in
+            let items = controls.filter { g.shows($0) }
+            return items.isEmpty ? nil : (g.title, items)
         }
-        .listStyle(.plain)
     }
 
-    private func slider(_ c: Control) -> some View {
-        let binding = Binding(
+    /// One slider at a time: scroll the strip of controls sideways, tap one to show its slider.
+    private var controlPanel: some View {
+        let all = groups.flatMap(\.items)
+        let current = all.first { $0.id == selected } ?? all.first
+        let showSwitch = EditTab.all.first { $0.id == tab }?.hdrSwitch == true
+        let actions = EditTab.all.first { $0.id == tab }?.actions ?? []
+        return VStack(spacing: 10) {
+            if !actions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(actions) { a in actionButton(a) }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+            if showSwitch {
+                Toggle("HDR", isOn: Binding(get: { hdr }, set: { on in Task { await setHDR(on) } }))
+                    .disabled(busy)
+                    .padding(.horizontal)
+                if !hdr {
+                    Text("Off: the photo is edited and saved in SDR.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(g.title ?? " ").font(.caption2).foregroundStyle(.secondary)
+                                HStack(spacing: 6) {
+                                    ForEach(g.items) { c in chip(c, on: c.id == current?.id).id(c.id) }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .onChange(of: selected) { _, id in
+                    if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                }
+            }
+            if let c = current {
+                ControlRow(control: c, value: binding(c))
+                    .id(c.id) // a fresh row (and number box) for each control
+                    .padding(.horizontal)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actionButton(_ a: TabAction) -> some View {
+        let label = Label(a.title, systemImage: a.systemImage)
+            .font(.caption)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color(.secondarySystemBackground), in: Capsule())
+        if a.menu.isEmpty {
+            Button { Task { await run(a) } } label: { label }
+                .buttonStyle(.plain).disabled(busy)
+        } else {
+            Menu {
+                ForEach(a.menu) { m in Button(m.title) { Task { await run(m) } } }
+            } label: { label }
+                .disabled(busy)
+        }
+    }
+
+    /// Runs a tab button's command, then reads the sliders back and redraws.
+    private func run(_ a: TabAction) async {
+        guard let engine, !a.command.isEmpty else { return }
+        do {
+            try await engine.run(a.command, a.params)
+            try await loadValues()
+            await render()
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func chip(_ c: Control, on: Bool) -> some View {
+        let v = values[c.id] ?? c.default
+        return Button {
+            selected = c.id
+        } label: {
+            VStack(spacing: 2) {
+                Text(c.label).font(.caption).lineLimit(1)
+                Text(c.format(v)).font(.caption2.monospacedDigit())
+                    .foregroundStyle(v == c.default ? Color.secondary : Color.accentColor)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(on ? Color.accentColor.opacity(0.2) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func binding(_ c: Control) -> Binding<Double> {
+        Binding(
             get: { values[c.id] ?? c.default },
             set: { values[c.id] = c.clamp($0) }
         )
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(c.label)
-                Spacer()
-                Text(c.format(binding.wrappedValue)).monospacedDigit().foregroundStyle(.secondary)
-            }
-            .font(.subheadline)
-            Slider(value: binding, in: c.min...c.max)
-        }
-        // Double-tap a slider to put it back to its default, as on the desktop.
-        .onTapGesture(count: 2) { values[c.id] = c.default }
     }
 
-    private func open(_ item: PhotosPickerItem?) async {
-        guard let id = item?.itemIdentifier else { return }
+    private func open(_ a: PHAsset) async {
         busy = true
+        preview = nil
         defer { busy = false }
         do {
-            guard await PhotoLibrary.requestAccess() else {
-                status = "Allow access to Photos in Settings to edit photos."
-                return
-            }
-            let a = try PhotoLibrary.asset(id: id)
+            selected = nil
             let url = try await PhotoLibrary.copyOriginal(of: a)
             let e = try await Task.detached { try Engine(path: url.path) }.value
             asset = a
             engine = e
             status = url.lastPathComponent
+            hdr = try await e.hdrEnabled()
             try await loadValues()
             await render()
         } catch {
@@ -161,8 +297,29 @@ struct ContentView: View {
                 try await engine.setControl(id, v)
                 sent[id] = v
             }
-            let jpeg = try await engine.renderJPEG(longEdge: previewEdge)
-            if target == values { preview = UIImage(data: jpeg) }
+            curve = try? await engine.curve()
+            let jpeg = try await engine.render(longEdge: Int(previewEdge), quality: 90, hdr: hdr)
+            if target == values { preview = Self.image(jpeg, hdr: hdr) }
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    /// Decodes the preview; in HDR, with its gain map so HDR screens show the highlights.
+    private static func image(_ jpeg: Data, hdr: Bool) -> UIImage? {
+        guard hdr else { return UIImage(data: jpeg) }
+        var config = UIImageReader.Configuration()
+        config.prefersHighDynamicRange = true
+        return UIImageReader(configuration: config).image(data: jpeg)
+    }
+
+    private func setHDR(_ on: Bool) async {
+        guard let engine else { return }
+        do {
+            try await engine.setHDR(on)
+            hdr = on
+            try await loadValues()
+            await render()
         } catch {
             status = error.localizedDescription
         }
@@ -172,6 +329,7 @@ struct ContentView: View {
         guard let engine else { return }
         do {
             try await engine.reset()
+            hdr = try await engine.hdrEnabled()
             try await loadValues()
             await render()
         } catch {
@@ -185,8 +343,11 @@ struct ContentView: View {
         defer { busy = false }
         await render()
         do {
-            let jpeg = try await engine.renderJPEG(longEdge: 0, quality: 92)
-            let changed = values.filter { id, v in controls.first { $0.id == id }?.default != v }
+            let jpeg = try await engine.render(longEdge: nil, quality: 92, hdr: hdr)
+            var changed: [String: Double] = [:]
+            for c in controls where values[c.id] != nil && values[c.id] != c.default {
+                changed[c.id] = values[c.id]
+            }
             try await PhotoLibrary.saveEdit(to: asset, jpeg: jpeg, settings: changed)
             status = "Saved to Photos."
         } catch {
