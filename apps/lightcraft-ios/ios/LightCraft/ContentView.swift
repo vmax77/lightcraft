@@ -69,6 +69,13 @@ struct ContentView: View {
     }
 
     private var editor: some View {
+        GeometryReader { geo in
+            editorBody(width: geo.size.width)
+        }
+    }
+
+    /// `width`: the screen's width, for the curve panel (a square as wide as the screen).
+    private func editorBody(width: CGFloat) -> some View {
             VStack(spacing: 8) {
                 ZStack {
                     if let preview {
@@ -86,12 +93,13 @@ struct ContentView: View {
                 }
                 if engine != nil {
                     tabBar
-                        // The curve: a square that slides up from the tab bar, over the photo.
+                        // The curve: a square as wide as the screen that slides up from the tab bar and
+                        // sits right above it, over the photo.
                         .overlay(alignment: .top) {
                             if tab == "toneCurve", curveOpen, let curve {
-                                CurveGraph(curve: curve)
-                                    .aspectRatio(1, contentMode: .fit)
-                                    .frame(width: 220)
+                                let side = max(width - 16, 100)
+                                CurveGraph(curve: curve, lineWidth: 2.5)
+                                    .frame(width: side, height: side)
                                     .alignmentGuide(.top) { d in d[.bottom] + 8 }
                                     .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
