@@ -21,8 +21,15 @@ bool lc_editor_set_exposure(LcEditor *editor, double stops);
 // (NULL = {}). Returns its JSON result, free with lc_string_free. NULL on failure.
 char *lc_editor_command(LcEditor *editor, const char *id, const char *params);
 
+// The parametric tone curve as JSON: {"y": [samples + 1 values], "splits": [3 values]}, all 0..1.
+// Free with lc_string_free. NULL on failure.
+char *lc_editor_curve(LcEditor *editor, uint32_t samples);
+
 // JPEG of the photo, long_edge pixels on its longest side (0 = full size). NULL on failure.
 uint8_t *lc_editor_render_jpeg(LcEditor *editor, uint32_t long_edge, uint8_t quality, size_t *out_len);
+// Render with export options as JSON (NULL = {}; format defaults to JPEG), e.g.
+// {"longEdge": 1600, "hdr": true} for a JPEG with an HDR gain map. NULL on failure.
+uint8_t *lc_editor_render(LcEditor *editor, const char *params, size_t *out_len);
 void lc_bytes_free(uint8_t *ptr, size_t len);
 
 // The last error on this thread, or NULL. Free with lc_string_free.
