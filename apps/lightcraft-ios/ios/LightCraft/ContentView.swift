@@ -21,6 +21,8 @@ struct ContentView: View {
     /// from the tab bar; tapping the Tone Curve tab again slides it back down).
     @State private var curve: CurveShape?
     @State private var curveOpen = true
+    /// The crop, while the Crop tab shows the uncropped image with the crop box.
+    @State private var crop: CropState?
     @State private var busy = false
     @State private var status: String?
 
@@ -59,6 +61,10 @@ struct ContentView: View {
                 }
             }
             // Re-render when the sliders settle: `task(id:)` cancels the previous wait.
+            // The Crop tab shows the photo uncropped with the crop box; other tabs, cropped.
+            .onChange(of: tab) { old, new in
+                if old == "crop" || new == "crop" { Task { await render() } }
+            }
             .task(id: values) {
                 guard engine != nil, values != sent else { return }
                 try? await Task.sleep(for: .milliseconds(150))
@@ -99,6 +105,13 @@ struct ContentView: View {
                         .frame(width: side, height: side)
                             .padding(.bottom, 4)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .overlay {
+                    if tab == "crop", let crop, let preview {
+                        CropOverlay(imageSize: preview.size, state: crop) { rect in
+                            Task { await setCrop(rect) }
+                        }
                     }
                 }
                 .clipped()
@@ -298,10 +311,29 @@ struct ContentView: View {
                 sent[id] = v
             }
             curve = try? await engine.curve()
-            let jpeg = try await engine.render(longEdge: Int(previewEdge), quality: 90, hdr: hdr)
+            let jpeg: Data
+            if tab == "crop" {
+                jpeg = try await engine.renderUncropped(longEdge: Int(previewEdge), quality: 90, hdr: hdr)
+                crop = try? await engine.crop()
+            } else {
+                jpeg = try await engine.render(longEdge: Int(previewEdge), quality: 90, hdr: hdr)
+                crop = nil
+            }
             if target == values { preview = Self.image(jpeg, hdr: hdr) }
         } catch {
             status = error.localizedDescription
+        }
+    }
+
+    /// Applies a crop box drag; the image doesn't change (the crop tool shows the photo uncropped).
+    private func setCrop(_ rect: [Double]) async {
+        guard let engine else { return }
+        do {
+            try await engine.setCrop(rect)
+            crop = try await engine.crop()
+        } catch {
+            status = error.localizedDescription
+            crop = try? await engine.crop() // put the box back where the engine has it
         }
     }
 
