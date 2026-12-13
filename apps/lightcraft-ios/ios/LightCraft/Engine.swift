@@ -44,6 +44,11 @@ actor Engine {
         return Data(String(cString: out).utf8)
     }
 
+    /// Runs a command with string parameters (callable from outside the actor).
+    func run(_ id: String, _ params: [String: String]) throws {
+        _ = try command(id, params)
+    }
+
     /// Every slider, with its range, default and current value.
     func controls() throws -> [Control] {
         try JSONDecoder().decode([Control].self, from: command("develop.controls"))
@@ -55,6 +60,39 @@ actor Engine {
 
     func reset() throws {
         _ = try command("develop.reset")
+    }
+
+    /// Renders a JPEG through the export path: `longEdge` nil = full size; `hdr` adds an HDR gain
+    /// map when the photo is edited in HDR.
+    func render(longEdge: Int?, quality: Int, hdr: Bool) throws -> Data {
+        var params: [String: Any] = ["format": "jpg", "quality": quality, "hdr": hdr]
+        if let longEdge { params["longEdge"] = longEdge }
+        let json = try JSONSerialization.data(withJSONObject: params)
+        let text = String(decoding: json, as: UTF8.self)
+        var len = 0
+        guard let bytes = text.withCString({ lc_editor_render(editor, $0, &len) }) else {
+            throw EngineError.last("Could not render the photo.")
+        }
+        defer { lc_bytes_free(bytes, len) }
+        return Data(bytes: bytes, count: len)
+    }
+
+    /// The tone curve as the renderer builds it (for the overlay).
+    func curve(samples: UInt32 = 128) throws -> CurveShape {
+        guard let out = lc_editor_curve(editor, samples) else { throw EngineError.last("Could not read the curve.") }
+        defer { lc_string_free(out) }
+        return try JSONDecoder().decode(CurveShape.self, from: Data(String(cString: out).utf8))
+    }
+
+    /// Whether the photo is edited in HDR (`develop.hdr`).
+    func hdrEnabled() throws -> Bool {
+        let any = try JSONSerialization.jsonObject(with: command("develop.get"))
+        let hdr = (any as? [String: Any])?["hdr"] as? [String: Any]
+        return (hdr?["enabled"] as? Bool) ?? false
+    }
+
+    func setHDR(_ on: Bool) throws {
+        _ = try command("develop.hdr", ["enabled": on])
     }
 
     /// JPEG bytes, `longEdge` pixels on the longest side (0 = full size).
