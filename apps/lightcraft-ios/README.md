@@ -11,7 +11,8 @@ to reset it, or tap its number to type a value. One slider shows at a time: scro
 sideways and tap one to show its slider; **Reset** resets the whole photo.
 
 The **Tone Curve** tab slides the renderer's curve up from the tab bar as a translucent, screen-wide square over the
-photo; tap the Tone Curve tab again to slide it down (and up again).
+photo; tap the Tone Curve tab again to slide it down (and up again). Drag a dot up or down to bend its
+region (Shadows, Darks, Lights, Highlights), or a tab under a dashed line sideways to move that split.
 
 The **HDR** tab turns HDR editing on or off (the desktop's HDR switch). On, it shows HDR Headroom and the
 SDR Rendition sliders, the preview is an HDR JPEG (gain map), and Save writes one.

@@ -92,8 +92,11 @@ struct ContentView: View {
                 .overlay(alignment: .bottom) {
                     if tab == "toneCurve", curveOpen, let curve {
                         let side = max(width - 16, 100)
-                        CurveGraph(curve: curve, lineWidth: 2.5)
-                            .frame(width: side, height: side)
+                        CurveEditor(curve: curve, values: values) { id, v in
+                            values[id] = v
+                            selected = id // its chip and slider follow the drag
+                        }
+                        .frame(width: side, height: side)
                             .padding(.bottom, 4)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
