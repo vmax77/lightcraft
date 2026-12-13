@@ -22,6 +22,9 @@ pub const MAX_LONG_EDGE: u32 = 16_384;
 pub struct Editor {
     session: Session,
     id: PhotoId,
+    /// The largest crop the photo allows at its current straighten angle, in the straightened
+    /// frame (`[x0, y0, x1, y1]`): what [`Editor::render_uncropped`] last showed.
+    frame: [f64; 4],
 }
 
 impl Editor {
@@ -34,7 +37,7 @@ impl Editor {
         let r = session.execute("library.import", &json!({"paths": [path]})).map_err(|e| e.to_string())?;
         let id = r["imported"][0].as_u64().ok_or_else(|| format!("{path}: not a readable photo"))?;
         session.execute("library.select", &json!({"ids": [id], "active": id})).map_err(|e| e.to_string())?;
-        Ok(Editor { session, id: PhotoId(id) })
+        Ok(Editor { session, id: PhotoId(id), frame: [0.0, 0.0, 1.0, 1.0] })
     }
 
     /// Set Exposure (stops, clamped to [`EXPOSURE_RANGE`]; not finite means 0).
@@ -61,6 +64,38 @@ impl Editor {
         let n = samples.clamp(2, 1024);
         let y: Vec<f64> = (0..=n).map(|i| model.at(f64::from(i) / f64::from(n))).collect();
         serde_json::to_string(&json!({"y": y, "splits": model.splits})).map_err(|e| e.to_string())
+    }
+
+    fn crop_rect(&self) -> Result<([f64; 4], f64), String> {
+        let d = self.session.develop_of(self.id).ok_or("the photo has no settings")?;
+        let g = &d.crop.geometry;
+        Ok(([g.rect.x0, g.rect.y0, g.rect.x1, g.rect.y1], g.angle))
+    }
+
+    /// Render the photo for the crop tool: straightened but not cropped (the largest crop the
+    /// angle allows), with export options as for [`Editor::render`]. The crop is put back
+    /// afterwards; [`Editor::crop`] then gives where it sits in this image.
+    pub fn render_uncropped(&mut self, params: &str) -> Result<Vec<u8>, String> {
+        let (rect, angle) = self.crop_rect()?;
+        self.command("crop.set", &json!({"rect": [0.0, 0.0, 1.0, 1.0]}).to_string())?;
+        let frame = self.crop_rect().map(|(r, _)| r);
+        let out = self.render(params);
+        // put the crop back whatever happened above
+        let back = self.command("crop.set", &json!({"rect": rect, "angle": angle}).to_string());
+        self.frame = frame?;
+        back?;
+        out
+    }
+
+    /// The crop as JSON: `{"rect": [x0, y0, x1, y1], "frame": [...], "angle": degrees,
+    /// "aspect": [w, h] or null}`. `rect` and `frame` are in the straightened frame; `frame` is the
+    /// area [`Editor::render_uncropped`] showed, so `rect` relative to `frame` places the crop box
+    /// on that image.
+    pub fn crop(&self) -> Result<String, String> {
+        let d = self.session.develop_of(self.id).ok_or("the photo has no settings")?;
+        let (rect, angle) = self.crop_rect()?;
+        let aspect = d.crop.aspect.map(|(w, h)| json!([w, h])).unwrap_or(serde_json::Value::Null);
+        serde_json::to_string(&json!({"rect": rect, "frame": self.frame, "angle": angle, "aspect": aspect})).map_err(|e| e.to_string())
     }
 
     /// Render the photo with its current settings as a JPEG. `long_edge` 0 means full size.
@@ -160,6 +195,21 @@ mod tests {
         let id = lightcraft_engine::pipeline::PARAM_AMOUNTS[1];
         ed.command("develop.set", &json!({"control": id, "value": 60}).to_string()).unwrap();
         assert!(mid(&ed) > flat + 0.01, "{id} +60 lifts the middle of the curve");
+    }
+
+    #[test]
+    fn uncropped_render_shows_the_whole_frame_and_keeps_the_crop() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/images/ba-earthrise.jpg");
+        let mut ed = Editor::open(path).unwrap();
+        ed.command("crop.set", r#"{"rect": [0.25, 0.25, 0.75, 0.75]}"#).unwrap();
+        let cropped = ed.render(r#"{"longEdge": 400}"#).unwrap();
+        let full = ed.render_uncropped(r#"{"longEdge": 400}"#).unwrap();
+        assert_ne!(cropped, full, "the crop tool's image is not the cropped one");
+        let v: serde_json::Value = serde_json::from_str(&ed.crop().unwrap()).unwrap();
+        let rect: Vec<f64> = v["rect"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+        assert!((rect[0] - 0.25).abs() < 1e-6 && (rect[2] - 0.75).abs() < 1e-6, "the crop is kept: {rect:?}");
+        assert_eq!(v["frame"], json!([0.0, 0.0, 1.0, 1.0]), "no straighten: the whole photo");
+        assert_eq!(cropped, ed.render(r#"{"longEdge": 400}"#).unwrap(), "the normal render is cropped again");
     }
 
     #[test]

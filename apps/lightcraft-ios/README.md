@@ -15,7 +15,8 @@ photo; tap the Tone Curve tab again to slide it down (and up again). Drag a dot 
 region (Shadows, Darks, Lights, Highlights), or a tab under a dashed line sideways to move that split.
 
 The **Crop** tab has buttons for the crop aspect, turning the aspect, auto straighten, rotate, flip and
-reset, plus the Straighten slider and the Transform sliders. Dragging the crop box on the photo is not in yet.
+reset, plus the Straighten slider and the Transform sliders. On this tab the photo shows uncropped with the
+crop box: drag a corner to resize it (a locked aspect is kept), or drag inside to move it.
 
 The **HDR** tab turns HDR editing on or off (the desktop's HDR switch). On, it shows HDR Headroom and the
 SDR Rendition sliders, the preview is an HDR JPEG (gain map), and Save writes one.

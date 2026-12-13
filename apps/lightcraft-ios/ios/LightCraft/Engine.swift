@@ -84,6 +84,30 @@ actor Engine {
         return try JSONDecoder().decode(CurveShape.self, from: Data(String(cString: out).utf8))
     }
 
+    /// Renders the crop tool's image: straightened, not cropped (same options as `render`).
+    func renderUncropped(longEdge: Int?, quality: Int, hdr: Bool) throws -> Data {
+        var params: [String: Any] = ["format": "jpg", "quality": quality, "hdr": hdr]
+        if let longEdge { params["longEdge"] = longEdge }
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: params), as: UTF8.self)
+        var len = 0
+        guard let bytes = text.withCString({ lc_editor_render_uncropped(editor, $0, &len) }) else {
+            throw EngineError.last("Could not render the photo.")
+        }
+        defer { lc_bytes_free(bytes, len) }
+        return Data(bytes: bytes, count: len)
+    }
+
+    func crop() throws -> CropState {
+        guard let out = lc_editor_crop(editor) else { throw EngineError.last("Could not read the crop.") }
+        defer { lc_string_free(out) }
+        return try JSONDecoder().decode(CropState.self, from: Data(String(cString: out).utf8))
+    }
+
+    /// Sets the crop rectangle ([x0, y0, x1, y1] in the straightened frame).
+    func setCrop(_ rect: [Double]) throws {
+        _ = try command("crop.set", ["rect": rect])
+    }
+
     /// Whether the photo is edited in HDR (`develop.hdr`).
     func hdrEnabled() throws -> Bool {
         let any = try JSONSerialization.jsonObject(with: command("develop.get"))
