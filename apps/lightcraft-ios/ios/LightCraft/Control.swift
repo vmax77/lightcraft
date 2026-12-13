@@ -21,6 +21,16 @@ struct Control: Decodable, Identifiable, Hashable {
     func clamp(_ v: Double) -> Double { Swift.min(Swift.max(v, min), max) }
 }
 
+/// A button of a tab that runs an engine command (e.g. Rotate Left), or a menu of them (`menu`).
+struct TabAction: Hashable, Identifiable {
+    let title: String
+    let systemImage: String
+    var command = ""
+    var params: [String: String] = [:]
+    var menu: [TabAction] = []
+    var id: String { title }
+}
+
 /// A tab of the edit panel, following the desktop app's sections. Each group is one engine section,
 /// shown under its own title (nil = no title).
 struct EditTab: Identifiable, Hashable {
@@ -29,13 +39,23 @@ struct EditTab: Identifiable, Hashable {
         let section: String
         /// Controls of the section left out on iPhone (e.g. AI Denoise, not in this build).
         var exclude: Set<String> = []
+        /// When set, only these controls of the section.
+        var only: Set<String>? = nil
+
+        func shows(_ c: Control) -> Bool {
+            c.section == section && !exclude.contains(c.id) && (only?.contains(c.id) ?? true)
+        }
     }
 
     let id: String
     let title: String
     let systemImage: String
     let groups: [Group]
+    /// The tab starts with the HDR on/off switch, and shows its groups only while HDR is on.
+    var hdrSwitch = false
+    /// Buttons shown above the tab's controls.
+    var actions: [TabAction] = []
 
     /// The tabs, in the desktop app's order. Each tab is defined in Tabs/<Name>Tab.swift.
-    static let all: [EditTab] = [.light, .lensBlur]
+    static let all: [EditTab] = [.light, .toneCurve, .hdr, .lensBlur, .crop]
 }
