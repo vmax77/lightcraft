@@ -120,7 +120,47 @@ pub unsafe extern "C" fn lc_editor_render_jpeg(editor: *mut Editor, long_edge: u
     })
 }
 
-/// Free bytes from `lc_editor_render_jpeg`. Null does nothing.
+/// Render the photo with export options as JSON (null = `{}`; format defaults to JPEG), e.g.
+/// `{"longEdge": 1600, "hdr": true}`. Returns the bytes (free with `lc_bytes_free`) and writes their
+/// count to `out_len`. Null on failure.
+///
+/// # Safety
+/// As for `lc_editor_render_jpeg`; `params` null or a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lc_editor_render(editor: *mut Editor, params: *const c_char, out_len: *mut usize) -> *mut u8 {
+    guarded(std::ptr::null_mut(), || {
+        let params = if params.is_null() {
+            ""
+        } else {
+            // SAFETY: non-null and, by this function's contract, a valid NUL-terminated string.
+            unsafe { CStr::from_ptr(params) }.to_str().map_err(|_| "the options are not UTF-8".to_string())?
+        };
+        // SAFETY: null or a valid pointer for one write (this function's contract).
+        let len = unsafe { out_len.as_mut() }.ok_or("no length pointer")?;
+        // SAFETY: null or a live, exclusively used editor (this function's contract).
+        let ed = unsafe { editor.as_mut() }.ok_or("no editor")?;
+        let bytes = ed.render(params)?.into_boxed_slice();
+        *len = bytes.len();
+        Ok(Box::into_raw(bytes).cast::<u8>())
+    })
+}
+
+/// The parametric tone curve as JSON (`{"y": [samples + 1 values], "splits": [3 values]}`, all
+/// 0..1); free with `lc_string_free`. Null on failure.
+///
+/// # Safety
+/// `editor` as for `lc_editor_set_exposure`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lc_editor_curve(editor: *mut Editor, samples: u32) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        // SAFETY: null or a live, exclusively used editor (this function's contract).
+        let ed = unsafe { editor.as_mut() }.ok_or("no editor")?;
+        let out = ed.curve(samples)?;
+        CString::new(out).map(CString::into_raw).map_err(|_| "the result has a NUL byte".to_string())
+    })
+}
+
+/// Free bytes from `lc_editor_render_jpeg` or `lc_editor_render`. Null does nothing.
 ///
 /// # Safety
 /// `ptr` and `len` are exactly what `lc_editor_render_jpeg` returned, freed once.
