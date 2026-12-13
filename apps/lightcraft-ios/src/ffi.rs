@@ -160,6 +160,43 @@ pub unsafe extern "C" fn lc_editor_curve(editor: *mut Editor, samples: u32) -> *
     })
 }
 
+/// As `lc_editor_render`, but straightened and not cropped, for the crop tool.
+///
+/// # Safety
+/// As for `lc_editor_render`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lc_editor_render_uncropped(editor: *mut Editor, params: *const c_char, out_len: *mut usize) -> *mut u8 {
+    guarded(std::ptr::null_mut(), || {
+        let params = if params.is_null() {
+            ""
+        } else {
+            // SAFETY: non-null and, by this function's contract, a valid NUL-terminated string.
+            unsafe { CStr::from_ptr(params) }.to_str().map_err(|_| "the options are not UTF-8".to_string())?
+        };
+        // SAFETY: null or a valid pointer for one write (this function's contract).
+        let len = unsafe { out_len.as_mut() }.ok_or("no length pointer")?;
+        // SAFETY: null or a live, exclusively used editor (this function's contract).
+        let ed = unsafe { editor.as_mut() }.ok_or("no editor")?;
+        let bytes = ed.render_uncropped(params)?.into_boxed_slice();
+        *len = bytes.len();
+        Ok(Box::into_raw(bytes).cast::<u8>())
+    })
+}
+
+/// The crop as JSON (`{"rect", "frame", "angle", "aspect"}`, see `Editor::crop`); free with
+/// `lc_string_free`. Null on failure.
+///
+/// # Safety
+/// `editor` as for `lc_editor_set_exposure`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lc_editor_crop(editor: *mut Editor) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        // SAFETY: null or a live, exclusively used editor (this function's contract).
+        let ed = unsafe { editor.as_mut() }.ok_or("no editor")?;
+        CString::new(ed.crop()?).map(CString::into_raw).map_err(|_| "the result has a NUL byte".to_string())
+    })
+}
+
 /// Free bytes from `lc_editor_render_jpeg` or `lc_editor_render`. Null does nothing.
 ///
 /// # Safety

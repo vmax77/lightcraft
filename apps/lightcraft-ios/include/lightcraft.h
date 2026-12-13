@@ -30,7 +30,14 @@ uint8_t *lc_editor_render_jpeg(LcEditor *editor, uint32_t long_edge, uint8_t qua
 // Render with export options as JSON (NULL = {}; format defaults to JPEG), e.g.
 // {"longEdge": 1600, "hdr": true} for a JPEG with an HDR gain map. NULL on failure.
 uint8_t *lc_editor_render(LcEditor *editor, const char *params, size_t *out_len);
+// As lc_editor_render, but straightened and not cropped (for the crop tool).
+uint8_t *lc_editor_render_uncropped(LcEditor *editor, const char *params, size_t *out_len);
 void lc_bytes_free(uint8_t *ptr, size_t len);
+
+// The crop as JSON: {"rect": [x0,y0,x1,y1], "frame": [x0,y0,x1,y1], "angle": deg, "aspect": [w,h]|null}.
+// rect relative to frame places the crop box on the last lc_editor_render_uncropped image.
+// Free with lc_string_free. NULL on failure.
+char *lc_editor_crop(LcEditor *editor);
 
 // The last error on this thread, or NULL. Free with lc_string_free.
 char *lc_last_error(void);
