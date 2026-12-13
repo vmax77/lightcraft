@@ -14,6 +14,9 @@ The **Tone Curve** tab slides the renderer's curve up from the tab bar as a tran
 photo; tap the Tone Curve tab again to slide it down (and up again). Drag a dot up or down to bend its
 region (Shadows, Darks, Lights, Highlights), or a tab under a dashed line sideways to move that split.
 
+The **Crop** tab has buttons for the crop aspect, turning the aspect, auto straighten, rotate, flip and
+reset, plus the Straighten slider and the Transform sliders. Dragging the crop box on the photo is not in yet.
+
 The **HDR** tab turns HDR editing on or off (the desktop's HDR switch). On, it shows HDR Headroom and the
 SDR Rendition sliders, the preview is an HDR JPEG (gain map), and Save writes one.
 

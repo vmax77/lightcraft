@@ -21,6 +21,16 @@ struct Control: Decodable, Identifiable, Hashable {
     func clamp(_ v: Double) -> Double { Swift.min(Swift.max(v, min), max) }
 }
 
+/// A button of a tab that runs an engine command (e.g. Rotate Left), or a menu of them (`menu`).
+struct TabAction: Hashable, Identifiable {
+    let title: String
+    let systemImage: String
+    var command = ""
+    var params: [String: String] = [:]
+    var menu: [TabAction] = []
+    var id: String { title }
+}
+
 /// A tab of the edit panel, following the desktop app's sections. Each group is one engine section,
 /// shown under its own title (nil = no title).
 struct EditTab: Identifiable, Hashable {
@@ -43,7 +53,9 @@ struct EditTab: Identifiable, Hashable {
     let groups: [Group]
     /// The tab starts with the HDR on/off switch, and shows its groups only while HDR is on.
     var hdrSwitch = false
+    /// Buttons shown above the tab's controls.
+    var actions: [TabAction] = []
 
     /// The tabs, in the desktop app's order. Each tab is defined in Tabs/<Name>Tab.swift.
-    static let all: [EditTab] = [.light, .toneCurve, .hdr]
+    static let all: [EditTab] = [.light, .toneCurve, .hdr, .crop]
 }

@@ -163,7 +163,16 @@ struct ContentView: View {
         let all = groups.flatMap(\.items)
         let current = all.first { $0.id == selected } ?? all.first
         let showSwitch = EditTab.all.first { $0.id == tab }?.hdrSwitch == true
+        let actions = EditTab.all.first { $0.id == tab }?.actions ?? []
         return VStack(spacing: 10) {
+            if !actions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(actions) { a in actionButton(a) }
+                    }
+                    .padding(.horizontal)
+                }
+            }
             if showSwitch {
                 Toggle("HDR", isOn: Binding(get: { hdr }, set: { on in Task { await setHDR(on) } }))
                     .disabled(busy)
@@ -196,6 +205,35 @@ struct ContentView: View {
                     .id(c.id) // a fresh row (and number box) for each control
                     .padding(.horizontal)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func actionButton(_ a: TabAction) -> some View {
+        let label = Label(a.title, systemImage: a.systemImage)
+            .font(.caption)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color(.secondarySystemBackground), in: Capsule())
+        if a.menu.isEmpty {
+            Button { Task { await run(a) } } label: { label }
+                .buttonStyle(.plain).disabled(busy)
+        } else {
+            Menu {
+                ForEach(a.menu) { m in Button(m.title) { Task { await run(m) } } }
+            } label: { label }
+                .disabled(busy)
+        }
+    }
+
+    /// Runs a tab button's command, then reads the sliders back and redraws.
+    private func run(_ a: TabAction) async {
+        guard let engine, !a.command.isEmpty else { return }
+        do {
+            try await engine.run(a.command, a.params)
+            try await loadValues()
+            await render()
+        } catch {
+            status = error.localizedDescription
         }
     }
 

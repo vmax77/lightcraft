@@ -44,6 +44,11 @@ actor Engine {
         return Data(String(cString: out).utf8)
     }
 
+    /// Runs a command with string parameters (callable from outside the actor).
+    func run(_ id: String, _ params: [String: String]) throws {
+        _ = try command(id, params)
+    }
+
     /// Every slider, with its range, default and current value.
     func controls() throws -> [Control] {
         try JSONDecoder().decode([Control].self, from: command("develop.controls"))
