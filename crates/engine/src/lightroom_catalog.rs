@@ -8,7 +8,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use crate::lightroom_sqlite::{Database, FileSource, LiveTable, Value as SqlValue};
+use crate::lightroom_sqlite::{Database, FileSource, LiveTable, Value as SqlValue, committed_wal_len};
 use lightcraft_catalog::{Album, Flag, Op, Photo, PhotoId, Source};
 use lightcraft_geom::{Affine, Orientation, Point, Rect};
 use serde::{Deserialize, Serialize};
@@ -557,14 +557,6 @@ fn decode_compressed(bytes: &[u8], what: &str) -> Result<String, String> {
         return Err(format!("{what} length mismatch"));
     }
     String::from_utf8(decoded).map_err(|e| format!("{what} not UTF-8: {e}"))
-}
-
-// SQLite file format §4: validate the live checksum chain in constant space, then overlay
-// only its last committed prefix (shared in craft-sqlite). The forensic timeline materializes
-// EVERY historical database snapshot; it must never be used to validate a large, actively used
-// catalog.
-fn committed_wal_len(main: &[u8], wal: &[u8]) -> Result<usize, String> {
-    craft_sqlite::wal::committed_prefix_len(main, wal).map_err(String::from)
 }
 
 /// Where a root folder is when its `absolutePath` isn't a folder here (the catalog came from

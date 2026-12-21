@@ -21,6 +21,9 @@ pub mod agent_settings;
 pub mod aidefringe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod apple_photos;
+// reads library files on disk, which the web build has none of (and needs `chrono`, native only)
+#[cfg(not(target_arch = "wasm32"))]
+pub mod apple_photos_library;
 pub mod availability;
 pub(crate) mod camera_preview;
 pub mod camera_profiles;

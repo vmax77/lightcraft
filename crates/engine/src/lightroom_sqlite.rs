@@ -1,4 +1,4 @@
-//! Small, read-only SQLite reader used by Lightroom catalog import.
+//! Small, read-only SQLite reader used by Lightroom catalog import and the Apple Photos library reader.
 //!
 //! This is a clean-room implementation based on SQLite's public file-format
 //! description: <https://www.sqlite.org/fileformat.html> (sections 1.6, 1.7,
@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -136,12 +137,45 @@ enum TextEncoding {
     Utf16Be,
 }
 
+/// Which rows and columns [`Database::scan`] reads from one table.
+#[derive(Clone, Copy, Debug)]
+pub struct Scan<'a> {
+    pub rootpage: u32,
+    /// Columns in the table's `CREATE TABLE`.
+    pub ncols: usize,
+    /// Columns to decode, by index; the others read as NULL and are never decoded or allocated.
+    /// `None` decodes them all.
+    pub keep: Option<&'a [bool]>,
+    /// Rows with a smaller rowid are skipped, and so are subtrees that hold only such rows.
+    pub from_rowid: i64,
+}
+
+impl Scan<'_> {
+    /// Every row and column of the table at `rootpage`.
+    pub fn table(rootpage: u32, ncols: usize) -> Self {
+        Self { rootpage, ncols, keep: None, from_rowid: i64::MIN }
+    }
+}
+
+/// What one walk of a table B-tree has seen.
 struct WalkState {
     seen: HashSet<u32>,
-    out: Vec<Record>,
+    rows: usize,
     payload_total: usize,
     values_total: usize,
+    /// [`Database::read_table`]'s bounds on rows, payload and values kept in memory.
+    bounded: bool,
+    alias: Option<usize>,
 }
+
+impl WalkState {
+    fn new(bounded: bool) -> Self {
+        Self { seen: HashSet::new(), rows: 0, payload_total: 0, values_total: 0, bounded, alias: None }
+    }
+}
+
+/// Called with each row's rowid and values; `Break` ends the walk.
+type Visit<'v> = dyn FnMut(i64, Record) -> ControlFlow<()> + 'v;
 
 struct WalOverlay {
     page_size: usize,
@@ -246,18 +280,50 @@ impl Database {
         Ok(self.tables.clone())
     }
 
-    /// Read a table B-tree, decoding up to `ncols` values per record.
+    /// Read a table B-tree, decoding up to `ncols` values per record. Everything is kept in memory,
+    /// so the table may hold at most a million rows and 256 MB of records; [`Self::scan`] has no
+    /// such bound.
     pub fn read_table(&self, rootpage: u32, ncols: usize) -> Result<Vec<Record>, String> {
-        if !(1..=MAX_PAGE_ID).contains(&rootpage) || rootpage > self.page_count {
+        let mut out = Vec::new();
+        let mut state = WalkState::new(true);
+        self.walk(&Scan::table(rootpage, ncols), &mut state, &mut |_, record| {
+            out.push(record);
+            ControlFlow::Continue(())
+        })?;
+        Ok(out)
+    }
+
+    /// Visit a table's rows in B-tree (rowid) order without keeping them: memory is one page, one
+    /// row and the set of page numbers visited (each page at most once), whatever the size of the
+    /// rows.
+    pub fn scan(&self, scan: &Scan<'_>, visit: &mut Visit<'_>) -> Result<(), String> {
+        self.walk(scan, &mut WalkState::new(false), visit)
+    }
+
+    /// The row with `rowid`, found by descending the B-tree (a few pages, not the whole table).
+    pub fn row(&self, scan: &Scan<'_>, rowid: i64) -> Result<Option<Record>, String> {
+        let mut found = None;
+        self.scan(&Scan { from_rowid: rowid, ..*scan }, &mut |at, record| {
+            if at == rowid {
+                found = Some(record);
+            }
+            ControlFlow::Break(())
+        })?;
+        Ok(found)
+    }
+
+    fn walk(&self, scan: &Scan<'_>, state: &mut WalkState, visit: &mut Visit<'_>) -> Result<(), String> {
+        if !(1..=MAX_PAGE_ID).contains(&scan.rootpage) || scan.rootpage > self.page_count {
             return Err("table root page is outside database".into());
         }
-        if ncols > MAX_COLUMNS {
+        if scan.ncols > MAX_COLUMNS {
             return Err("table has too many columns".into());
         }
-        let alias = self.rowid_aliases.get(&rootpage).copied();
-        let mut state = WalkState { seen: HashSet::new(), out: Vec::new(), payload_total: 0, values_total: 0 };
-        self.visit_table(rootpage, ncols, alias, 0, &mut state)?;
-        Ok(state.out)
+        if scan.keep.is_some_and(|keep| keep.len() != scan.ncols) {
+            return Err("column selection does not match the table".into());
+        }
+        state.alias = self.rowid_aliases.get(&scan.rootpage).copied();
+        self.visit_table(scan.rootpage, scan, 0, state, visit).map(|_| ())
     }
 
     fn page(&self, page_id: u32) -> Result<Cow<'_, [u8]>, String> {
@@ -276,7 +342,14 @@ impl Database {
         self.main.get(start..end).map(Cow::Borrowed).ok_or_else(|| format!("page {page_id} is truncated"))
     }
 
-    fn visit_table(&self, page_id: u32, ncols: usize, alias: Option<usize>, depth: usize, state: &mut WalkState) -> Result<(), String> {
+    fn visit_table(
+        &self,
+        page_id: u32,
+        scan: &Scan<'_>,
+        depth: usize,
+        state: &mut WalkState,
+        visit: &mut Visit<'_>,
+    ) -> Result<ControlFlow<()>, String> {
         if depth > MAX_BTREE_DEPTH {
             return Err("SQLite B-tree is too deep".into());
         }
@@ -294,7 +367,7 @@ impl Database {
             return Err("SQLite index B-trees are unsupported".into());
         }
         let cells = hdr.cells;
-        if cells > MAX_CELLS || state.out.len().saturating_add(cells) > MAX_ROWS.saturating_add(MAX_CELLS) {
+        if cells > MAX_CELLS || (state.bounded && state.rows.saturating_add(cells) > MAX_ROWS.saturating_add(MAX_CELLS)) {
             return Err("SQLite B-tree contains too many cells".into());
         }
         match hdr.kind {
@@ -307,17 +380,25 @@ impl Database {
                         return Err("SQLite record payload is too large".into());
                     }
                     let rowid = i64::from_be_bytes(read_varint(content, &mut at)?.to_be_bytes());
-                    state.payload_total = state.payload_total.checked_add(payload_len).ok_or("SQLite table payload total overflow")?;
-                    if state.payload_total > MAX_TABLE_PAYLOAD {
-                        return Err("SQLite table payload exceeds bounded import size".into());
+                    if rowid < scan.from_rowid {
+                        continue;
                     }
-                    state.values_total = state.values_total.saturating_add(ncols);
-                    if state.values_total > MAX_TABLE_VALUES {
-                        return Err("SQLite table exceeds the bounded import size (values)".into());
+                    if state.bounded {
+                        state.payload_total = state.payload_total.checked_add(payload_len).ok_or("SQLite table payload total overflow")?;
+                        if state.payload_total > MAX_TABLE_PAYLOAD {
+                            return Err("SQLite table payload exceeds bounded import size".into());
+                        }
+                        if state.rows >= MAX_ROWS {
+                            return Err("SQLite table contains more than one million records".into());
+                        }
+                        state.values_total = state.values_total.saturating_add(scan.ncols);
+                        if state.values_total > MAX_TABLE_VALUES {
+                            return Err("SQLite table exceeds the bounded import size (values)".into());
+                        }
                     }
                     let payload = self.payload(&page, at, payload_len)?;
-                    let mut values = decode_record(&payload, ncols, self.encoding)?;
-                    if let Some(index) = alias {
+                    let mut values = decode_record(&payload, scan.ncols, scan.keep, self.encoding)?;
+                    if let Some(index) = state.alias {
                         if index >= values.len() {
                             return Err("INTEGER PRIMARY KEY column is missing from record".into());
                         }
@@ -325,12 +406,12 @@ impl Database {
                             *value = Value::Integer(rowid);
                         }
                     }
-                    if state.out.len() >= MAX_ROWS {
-                        return Err("SQLite table contains more than one million records".into());
+                    state.rows = state.rows.saturating_add(1);
+                    if visit(rowid, Record { values }).is_break() {
+                        return Ok(ControlFlow::Break(()));
                     }
-                    state.out.push(Record { values });
                 }
-                Ok(())
+                Ok(ControlFlow::Continue(()))
             }
             0x05 => {
                 for i in 0..cells {
@@ -340,14 +421,20 @@ impl Database {
                         return Err("interior B-tree cell has null child".into());
                     }
                     let mut key_at = cell.checked_add(4).ok_or("interior cell overflow")?;
-                    let _ = read_varint(content, &mut key_at)?;
-                    self.visit_table(child, ncols, alias, depth + 1, state)?;
+                    // the key is the largest rowid in the child's subtree (file format §1.6)
+                    let key = i64::from_be_bytes(read_varint(content, &mut key_at)?.to_be_bytes());
+                    if key < scan.from_rowid {
+                        continue;
+                    }
+                    if self.visit_table(child, scan, depth + 1, state, visit)?.is_break() {
+                        return Ok(ControlFlow::Break(()));
+                    }
                 }
                 let right = be_u32_at(content, hdr.header_offset + 8)?;
                 if right == 0 {
                     return Err("interior B-tree has null right child".into());
                 }
-                self.visit_table(right, ncols, alias, depth + 1, state)
+                self.visit_table(right, scan, depth + 1, state, visit)
             }
             _ => Err(format!("unsupported SQLite B-tree page type 0x{:02x}", hdr.kind)),
         }
@@ -409,9 +496,13 @@ impl Database {
         let mut tables = Vec::new();
         let mut aliases = HashMap::new();
         let mut roots = HashSet::new();
-        let mut state = WalkState { seen: HashSet::new(), out: Vec::new(), payload_total: 0, values_total: 0 };
-        self.visit_table(1, 5, None, 0, &mut state)?;
-        for record in state.out {
+        let mut records = Vec::new();
+        let mut state = WalkState::new(true);
+        self.walk(&Scan::table(1, 5), &mut state, &mut |_, record| {
+            records.push(record);
+            ControlFlow::Continue(())
+        })?;
+        for record in records {
             if record.values.len() < 5 {
                 return Err("sqlite_schema row has too few columns".into());
             }
@@ -451,6 +542,28 @@ impl Database {
         }
         Ok(SchemaInfo { tables, aliases })
     }
+}
+
+/// The WAL frame checksum (file format §4.3); the test fixtures that write WALs use it.
+#[cfg(test)]
+pub(crate) fn wal_checksum(bytes: &[u8], big: bool, mut sum: (u32, u32)) -> (u32, u32) {
+    for pair in bytes.as_chunks::<8>().0 {
+        let first = [pair[0], pair[1], pair[2], pair[3]];
+        let second = [pair[4], pair[5], pair[6], pair[7]];
+        let (first, second) =
+            if big { (u32::from_be_bytes(first), u32::from_be_bytes(second)) } else { (u32::from_le_bytes(first), u32::from_le_bytes(second)) };
+        sum.0 = sum.0.wrapping_add(first).wrapping_add(sum.1);
+        sum.1 = sum.1.wrapping_add(second).wrapping_add(sum.0);
+    }
+    sum
+}
+
+// SQLite file format §4: validate the live checksum chain in constant space, then overlay
+// only its last committed prefix (shared in craft-sqlite). The forensic timeline materializes
+// EVERY historical database snapshot; it must never be used to validate a large, actively used
+// database.
+pub(crate) fn committed_wal_len(main: &[u8], wal: &[u8]) -> Result<usize, String> {
+    craft_sqlite::wal::committed_prefix_len(main, wal).map_err(String::from)
 }
 
 fn validate_header_fields(header: &[u8], page_size: usize) -> Result<usize, String> {
@@ -523,7 +636,7 @@ fn parse_wal(wal: &[u8], page_size: usize) -> Result<WalOverlay, String> {
     Ok(WalOverlay { page_size, frame_count, pages: overlay, page_count })
 }
 
-fn decode_record(payload: &[u8], ncols: usize, encoding: TextEncoding) -> Result<Vec<Value>, String> {
+fn decode_record(payload: &[u8], ncols: usize, keep: Option<&[bool]>, encoding: TextEncoding) -> Result<Vec<Value>, String> {
     let (header, data) = craft_sqlite::split_record(payload).map_err(|err| match err {
         craft_sqlite::Error::InvalidRecordHeaderLength(_) => "invalid SQLite record header length".into(),
         other => other.to_string(),
@@ -538,9 +651,9 @@ fn decode_record(payload: &[u8], ncols: usize, encoding: TextEncoding) -> Result
     }
     let mut body = 0;
     let mut values = Vec::with_capacity(ncols);
-    for serial in serials {
-        let (value, _) = serial_value(data, &mut body, serial, encoding)?;
-        values.push(value);
+    for (column, serial) in serials.into_iter().enumerate() {
+        let wanted = keep.is_none_or(|keep| keep.get(column).copied().unwrap_or(false));
+        values.push(serial_value(data, &mut body, serial, encoding, wanted)?);
         if values.len() > MAX_COLUMNS {
             return Err("SQLite record has too many columns".into());
         }
@@ -549,12 +662,17 @@ fn decode_record(payload: &[u8], ncols: usize, encoding: TextEncoding) -> Result
     Ok(values)
 }
 
-fn serial_value(payload: &[u8], body: &mut usize, serial: u64, encoding: TextEncoding) -> Result<(Value, usize), String> {
+/// The value of one record field, moving `body` past it; a field not `wanted` is skipped as `Null` without decoding it.
+fn serial_value(payload: &[u8], body: &mut usize, serial: u64, encoding: TextEncoding, wanted: bool) -> Result<Value, String> {
     let len_u64 = craft_sqlite::serial_type_len(serial).map_err(|_| "reserved SQLite serial type")?;
     let len = usize_from_u64(len_u64, "SQLite field length")?;
     let end = body.checked_add(len).ok_or("SQLite record body offset overflow")?;
     let bytes = payload.get(*body..end).ok_or("SQLite record body is truncated")?;
-    let value = match serial {
+    *body = end;
+    if !wanted {
+        return Ok(Value::Null);
+    }
+    Ok(match serial {
         0 => Value::Null,
         1..=6 => Value::Integer(craft_sqlite::decode_signed_be_int(bytes).map_err(|_| "truncated integer")?),
         7 => {
@@ -569,9 +687,7 @@ fn serial_value(payload: &[u8], body: &mut usize, serial: u64, encoding: TextEnc
         10 | 11 => return Err("reserved SQLite serial type".into()),
         n if n % 2 == 0 => Value::Blob(bytes.to_vec()),
         _ => Value::Text(decode_text(bytes, encoding)?),
-    };
-    *body = end;
-    Ok((value, len))
+    })
 }
 
 fn decode_text(bytes: &[u8], encoding: TextEncoding) -> Result<String, String> {

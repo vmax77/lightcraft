@@ -362,10 +362,10 @@ fn reserved_page_trailer_cannot_supply_cells() {
 #[test]
 fn utf16_and_overflow_payloads_are_supported() {
     let mut payload = vec![2, 17, b'A', 0];
-    assert_eq!(decode_record(&payload, 1, TextEncoding::Utf16Le).unwrap(), vec![Value::Text("A".into())]);
+    assert_eq!(decode_record(&payload, 1, None, TextEncoding::Utf16Le).unwrap(), vec![Value::Text("A".into())]);
     payload.clear();
     payload.extend([2, 17, 0, b'A']);
-    assert_eq!(decode_record(&payload, 1, TextEncoding::Utf16Be).unwrap(), vec![Value::Text("A".into())]);
+    assert_eq!(decode_record(&payload, 1, None, TextEncoding::Utf16Be).unwrap(), vec![Value::Text("A".into())]);
 
     let mut main = vec![0u8; 2 * 512];
     let db = Database {
@@ -438,9 +438,9 @@ fn malformed_varint_and_wal_cycle_fail_cleanly() {
 
 #[test]
 fn record_serial_types_must_end_in_the_header() {
-    assert_eq!(decode_record(&[2, 1, 7], 2, TextEncoding::Utf8).unwrap(), [Value::Integer(7), Value::Null]);
+    assert_eq!(decode_record(&[2, 1, 7], 2, None, TextEncoding::Utf8).unwrap(), [Value::Integer(7), Value::Null]);
     for payload in [&[2, 0x80][..], &[2, 0x80, 9][..]] {
-        assert_eq!(decode_record(payload, 2, TextEncoding::Utf8).unwrap_err(), "SQLite record header is malformed");
+        assert_eq!(decode_record(payload, 2, None, TextEncoding::Utf8).unwrap_err(), "SQLite record header is malformed");
     }
 }
 
@@ -460,7 +460,7 @@ fn record_values_decode_all_serial_types_and_reject_reserved() {
     payload.extend([0xaa, 0xbb]);
     payload.extend(b"hi");
 
-    let values = decode_record(&payload, 13, TextEncoding::Utf8).unwrap();
+    let values = decode_record(&payload, 13, None, TextEncoding::Utf8).unwrap();
     assert_eq!(
         values,
         vec![
@@ -480,12 +480,12 @@ fn record_values_decode_all_serial_types_and_reject_reserved() {
         ]
     );
 
-    assert_eq!(decode_record(&[2, 10], 1, TextEncoding::Utf8).unwrap_err(), "reserved SQLite serial type");
-    assert_eq!(decode_record(&[2, 11], 1, TextEncoding::Utf8).unwrap_err(), "reserved SQLite serial type");
+    assert_eq!(decode_record(&[2, 10], 1, None, TextEncoding::Utf8).unwrap_err(), "reserved SQLite serial type");
+    assert_eq!(decode_record(&[2, 11], 1, None, TextEncoding::Utf8).unwrap_err(), "reserved SQLite serial type");
 
     let mut nan_payload = vec![2, 7];
     nan_payload.extend(f64::NAN.to_be_bytes());
-    assert_eq!(decode_record(&nan_payload, 1, TextEncoding::Utf8).unwrap_err(), "non-finite SQLite real value");
+    assert_eq!(decode_record(&nan_payload, 1, None, TextEncoding::Utf8).unwrap_err(), "non-finite SQLite real value");
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn reader_enforces_column_page_and_cycle_limits() {
     assert_eq!(db.read_table(2, 1).unwrap_err(), "table root page is outside database");
     assert_eq!(db.read_table(1, MAX_COLUMNS + 1).unwrap_err(), "table has too many columns");
     assert_eq!(db.read_table(1, 1).unwrap_err(), "SQLite B-tree contains a cycle or shared page");
-    assert_eq!(decode_record(&[3, 8, 9], 1, TextEncoding::Utf8).unwrap_err(), "SQLite record has more columns than table schema");
+    assert_eq!(decode_record(&[3, 8, 9], 1, None, TextEncoding::Utf8).unwrap_err(), "SQLite record has more columns than table schema");
 }
 
 #[test]
