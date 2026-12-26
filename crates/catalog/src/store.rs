@@ -248,7 +248,7 @@ impl FsStore {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Some(false)),
             #[cfg(unix)]
-            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Ok(Some(false)),
+            Err(e) if crate::safe_file::is_link_refusal(&e) => return Ok(Some(false)),
             Err(e) => return Err(e),
         };
         let m = file.metadata()?;

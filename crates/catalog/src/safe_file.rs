@@ -1209,7 +1209,8 @@ pub fn open_regular(path: &Path, opts: &OpenOptions) -> io::Result<Option<File>>
     Ok(Some(f))
 }
 
-/// `opts` with the system's own no-follow open: `O_NOFOLLOW` on Unix (an open of a link fails with `ELOOP`), with
+/// `opts` with the system's own no-follow open: `O_NOFOLLOW` on Unix (an open of a link fails, see
+/// [`is_link_refusal`]), with
 /// `O_NONBLOCK` so that a FIFO put there since the look never makes the open wait (a regular file ignores it; a FIFO
 /// opened to write with no reader fails with `ENXIO`), and on Windows `FILE_FLAG_OPEN_REPARSE_POINT` (the link
 /// itself is opened, not what it points to; its handle is no regular file). `opts` itself is left as it is.
@@ -1234,11 +1235,25 @@ fn no_follow(opts: &OpenOptions) -> OpenOptions {
     o
 }
 
-/// The open failed because a link is at the name (`O_NOFOLLOW`'s `ELOOP` on Unix) or a FIFO no one reads
+/// `O_NOFOLLOW` refused the open because a link is at the name: `ELOOP` (POSIX, Linux, macOS), or on FreeBSD
+/// `EMLINK`, which its `open(2)` gives for exactly this ("O_NOFOLLOW was specified and the target is a
+/// symbolic link"). Elsewhere `EMLINK` means a file has too many hard links, which an open never reports, so
+/// it is only read this way where the system documents it.
+#[cfg(unix)]
+pub(crate) fn is_link_refusal(e: &io::Error) -> bool {
+    match e.raw_os_error() {
+        Some(libc::ELOOP) => true,
+        #[cfg(target_os = "freebsd")]
+        Some(libc::EMLINK) => true,
+        _ => false,
+    }
+}
+
+/// The open failed because a link is at the name ([`is_link_refusal`]) or a FIFO no one reads
 /// (`O_NONBLOCK`'s `ENXIO`).
 fn refused_by_the_open(e: &io::Error) -> bool {
     #[cfg(unix)]
-    return matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENXIO));
+    return is_link_refusal(e) || e.raw_os_error() == Some(libc::ENXIO);
     #[cfg(not(unix))]
     {
         let _ = e;
@@ -1855,6 +1870,20 @@ mod tests {
         REFUSE_REOPEN.with(|c| c.set(false));
         assert_eq!(syncs, if cfg!(windows) { 3 } else { 0 }, "a refused reopen syncs each file before it is published");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// FreeBSD refuses an `O_NOFOLLOW` open of a link with `EMLINK`, not `ELOOP`: both are link refusals
+    /// there (the FreeBSD job's `the_open_itself_does_not_follow_a_link` failed with "Too many
+    /// links (os error 31)"); elsewhere only `ELOOP` is.
+    #[cfg(unix)]
+    #[test]
+    fn each_systems_link_refusal_is_known() {
+        let code = |n| io::Error::from_raw_os_error(n);
+        assert!(super::is_link_refusal(&code(libc::ELOOP)));
+        let bsd = cfg!(target_os = "freebsd");
+        assert_eq!(super::is_link_refusal(&code(libc::EMLINK)), bsd);
+        assert!(!super::is_link_refusal(&code(libc::ENOENT)));
+        assert!(super::refused_by_the_open(&code(libc::ENXIO)), "a FIFO no one reads");
     }
 
     /// Review of #2637: the open itself is the system's no-follow open, so a link put at the name after it was looked
