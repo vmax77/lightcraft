@@ -10,7 +10,9 @@
 pub const APP_ID: &str = "ai.storyteller.lightcraft";
 /// The window/Wayland id and (on Windows) the AppUserModelID of the Nightly channel.
 pub const NIGHTLY_APP_ID: &str = "ai.storyteller.lightcraft.nightly-v1";
-pub const APP_NAME: &str = "LightCraft";
+/// Marks this fork's own local builds in the app name and version. Fork only: not for upstream.
+pub const LOCAL_BUILD_MARK: &str = "_vv";
+pub const APP_NAME: &str = "LightCraft_vv";
 pub const NIGHTLY_APP_NAME: &str = "LightCraft Nightly";
 
 /// Immutable startup identity. The desktop selects it before any UI/runtime service is created.
@@ -88,7 +90,7 @@ pub fn select_version(version: String, commit: Option<String>) -> Result<(), Str
 /// The version line About and the window show: `0.21.0` or `0.21.0 (nightly-v1)`.
 pub fn display_version() -> String {
     match identity() {
-        LaunchIdentity::Stable => version().to_owned(),
+        LaunchIdentity::Stable => format!("{}{LOCAL_BUILD_MARK}", version()),
         LaunchIdentity::NightlyV1 => format!("{} (nightly-v1)", version()),
     }
 }
@@ -125,9 +127,9 @@ mod tests {
         assert_eq!(identity(), LaunchIdentity::Stable);
         assert!(!is_nightly());
         assert_eq!(name(), APP_NAME);
-        assert_eq!(window_title(None), "LightCraft");
-        assert_eq!(window_title(Some("")), "LightCraft");
-        assert_eq!(window_title(Some("Wedding")), "LightCraft \u{2014} Wedding");
-        assert_eq!(display_version(), env!("CARGO_PKG_VERSION"));
+        assert_eq!(window_title(None), "LightCraft_vv");
+        assert_eq!(window_title(Some("")), "LightCraft_vv");
+        assert_eq!(window_title(Some("Wedding")), "LightCraft_vv \u{2014} Wedding");
+        assert_eq!(display_version(), concat!(env!("CARGO_PKG_VERSION"), "_vv"));
     }
 }
