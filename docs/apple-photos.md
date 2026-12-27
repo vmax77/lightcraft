@@ -54,8 +54,10 @@ count, as Photos reports none until it is done.
   and holds it until it hands its files over (or is cancelled, fails or writes nothing). While an import is
   reserved or running, another (`export.addToPhotos`, or an export asking for Photos, refused before it writes
   anything) is refused with the number of the one in the way, so a retry never sends the same files twice and
-  an export is never turned away after writing its files. When LightCraft stops waiting (see the table below),
-  Photos may still be importing: look in Photos before trying again.
+  an export is never turned away after writing its files. A background export asked for while another export
+  runs or waits is not refused for that: it waits its turn and reserves the import when it starts, waiting
+  longer while another import holds Photos (its row says "waiting for Apple Photos"). When LightCraft stops
+  waiting (see the table below), Photos may still be importing: look in Photos before trying again.
 
 ### Which album
 
@@ -190,7 +192,7 @@ Report the toast or JSON, and the macOS and Photos versions.
 
 ## Where the commands are
 
-**Photo ▸ Apple Photos** holds them all: Edit Apple Photos Item, Save Edit to Apple Photos (⌘⌥⇧P), Save All Edits
+**File ▸ Apple Photos** holds them all: Edit Apple Photos Item, Save Edit to Apple Photos (⌘⌥⇧P), Save All Edits
 to Apple Photos, Restore Edit from Apple Photos and Sync with Apple Photos. For a photo from Photos, the bottom bar
 also has two round buttons after Copy Edit Settings: **Sync** (two curved arrows) and **Save to Photos** (an arrow
 into a tray), each enabled where it applies, its tooltip naming its shortcut.
@@ -267,7 +269,7 @@ not Photos', and work as usual.
 
 > **Tested on a Mac** (macOS 27.3, packaged app, System Photo Library): the [manual test](#manual-test-macos-packaged-app)
 > steps 1–3 (save), 7 (restore), 9 (an edit made in Photos is brought in) and 10 (both edits kept, and a revert in
-> Photos brings back the original), and the Photo ▸ Apple Photos submenu and right-click menu. Also: photos edited in
+> Photos brings back the original), and the File ▸ Apple Photos submenu and right-click menu. Also: photos edited in
 > Photos show Photos' edit in LightCraft (grid, navigator and loupe) before they are copied, LightCraft follows edits
 > and reverts made in Photos while it is open, and an edit made in LightCraft on such a photo goes back to Photos
 > with Save Edit to Apple Photos alone (no Edit Apple Photos Item or Sync first). Every step of the manual test
@@ -279,7 +281,7 @@ not Photos', and work as usual.
 > Adjustments for it, as for any other app's edit, since only LightCraft reads the settings stored with it.
 
 A photo copied out of Photos to be edited (issue #1622: the first edit of an item from the sidebar's Apple
-Photos section) can put its edit back on the asset it came from: **Photo ▸ Apple Photos ▸ Save Edit to Apple Photos**
+Photos section) can put its edit back on the asset it came from: **File ▸ Apple Photos ▸ Save Edit to Apple Photos**
 (⌘⌥⇧P / Ctrl+Alt+Shift+P, `applePhotos.saveEdit`). Photos then shows the edited photo in place of the asset's current version, in every
 album and on every device that syncs with iCloud Photos. Photos keeps the original: **Image ▸ Revert to
 Original** in Photos brings it back. Unlike Add to Apple Photos, nothing new is added to the library.
@@ -302,7 +304,7 @@ no edits, are skipped and said why. The asset is found by its UUID, so a library
 Photo Library saves to the System Photo Library's asset.
 
 Saving never replaces an edit made in Photos that LightCraft hasn't brought in yet ([Edits made in
-Photos](#edits-made-in-photos)): it asks for Photo ▸ Apple Photos ▸ Sync with Apple Photos first. Not yet: no HDR (gain map)
+Photos](#edits-made-in-photos)): it asks for File ▸ Apple Photos ▸ Sync with Apple Photos first. Not yet: no HDR (gain map)
 rendition; Live Photos keep their motion unedited; libraries other than the System Photo Library.
 
 ## Edits made in Photos
@@ -320,7 +322,7 @@ earlier file stays), and LightCraft's settings build on it:
   original becomes the photo's file again, by the same rules.
 
 When it happens: once a session when such a photo is open in the Edit tools (quietly; on a worker under an activity
-row), and with **Photo ▸ Apple Photos ▸ Sync with Apple Photos** (`applePhotos.sync`), which says how it went. Photos is asked
+row), and with **File ▸ Apple Photos ▸ Sync with Apple Photos** (`applePhotos.sync`), which says how it went. Photos is asked
 only when the asset changed since LightCraft last looked (`PHAsset.modificationDate`), and then whose edit it shows
 (LightCraft's adjustment data, as for Restore); a change that isn't a new edit (a favourite, a title, LightCraft's own
 save) is noted and changes nothing. A version found while a slider is being dragged waits for the drag to end.
@@ -345,7 +347,7 @@ their original.
 
 ## Reading an edit back from Photos
 
-**Photo ▸ Apple Photos ▸ Restore Edit from Apple Photos** (`applePhotos.restoreEdit`) gives a photo shown from Photos, or the copy
+**File ▸ Apple Photos ▸ Restore Edit from Apple Photos** (`applePhotos.restoreEdit`) gives a photo shown from Photos, or the copy
 made to edit it, the develop settings LightCraft stored when it saved the edit Photos shows. Editing carries on
 where it was: on another Mac that syncs with iCloud Photos, or after the LightCraft copy is gone. It is one undo
 step, and nothing changes in Photos.
@@ -362,16 +364,16 @@ saving: System Photo Library only, packaged macOS app only.
 
 1. In the sidebar's Apple Photos section, open the System Photo Library and pick a photo. Raise its exposure in
    the Edit tools: an activity row copies it into the library.
-2. Photo ▸ Apple Photos ▸ Save Edit to Apple Photos. Allow access to Photos if asked, then allow the change.
+2. File ▸ Apple Photos ▸ Save Edit to Apple Photos. Allow access to Photos if asked, then allow the change.
 3. The toast says *Saved to Apple Photos*. In Photos, the photo shows the edit and has **Revert to Original**.
 4. Revert in Photos, then save again from LightCraft: the edit comes back.
 5. Deny the change when macOS asks: the toast says LightCraft was not allowed, and Photos is unchanged.
 6. Pick a photo only in iCloud (Optimize Mac Storage), edit and save: the row shows the download, ✕ stops it.
-7. Reset the photo's settings in LightCraft, then Photo ▸ Apple Photos ▸ Restore Edit from Apple Photos: the saved settings come
+7. Reset the photo's settings in LightCraft, then File ▸ Apple Photos ▸ Restore Edit from Apple Photos: the saved settings come
    back; Edit ▸ Undo takes them away again.
 8. Edit the same photo in Photos (any adjustment), then Restore Edit again: it is skipped, saying the edit in
    Photos was not saved by LightCraft.
-9. Open that photo in LightCraft's Edit tools (or Photo ▸ Apple Photos ▸ Sync with Apple Photos): it now shows Photos' edit, and
+9. Open that photo in LightCraft's Edit tools (or File ▸ Apple Photos ▸ Sync with Apple Photos): it now shows Photos' edit, and
    the toast says the edit was brought in. Its LightCraft settings started again from the default (they were saved
    in step 2); with changes made after the save, they are in the snapshot *LightCraft edit before the Photos
    edit*.

@@ -332,12 +332,12 @@ fn a_photo_from_photos_is_checked_once_in_the_edit_tools_and_sync_says_how_it_we
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The Apple Photos commands are under Photo ▸ Apple Photos, and in the right-click menu of a photo
+/// The Apple Photos commands are under File ▸ Apple Photos, and in the right-click menu of a photo
 /// from Photos in the Edit tools' filmstrip, each enabled where it applies to that photo.
 #[test]
 fn apple_photos_commands_are_a_submenu_and_in_the_filmstrips_right_click_menu() {
     for id in ["applePhotos.edit", "applePhotos.saveEdit", "applePhotos.saveAllEdits", "applePhotos.restoreEdit", "applePhotos.sync"] {
-        assert_eq!(lightcraft_engine::cmd::find_command(id).unwrap().menu, ["Photo", "Apple Photos"], "{id}");
+        assert_eq!(lightcraft_engine::cmd::find_command(id).unwrap().menu, ["File", "Apple Photos"], "{id}");
     }
     let dir = std::env::temp_dir().join(format!("lc-ui-photos-menu-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

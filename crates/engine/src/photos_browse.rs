@@ -496,7 +496,7 @@ impl Session {
                     let mut changed = false;
                     // also a proxy named before its name took the stored file's extension
                     if *original != item.original || *file_name != item.file_name {
-                        ops.push(Op::Relink { id: *id, file_name: item.file_name.clone(), source, format: Some(item.format.clone()) });
+                        ops.push(Op::Relink { id: *id, file_name: item.file_name.clone(), source, format: Some(item.format.clone()), kind: None });
                         changed = true;
                     }
                     // what Photos says about it wins over what the proxy had

@@ -56,7 +56,7 @@ impl PhotosCopy {
     /// file. A bad copy is removed. Returns the copy's path.
     pub fn make(&self, fetch: &mut Fetch) -> std::result::Result<PathBuf, String> {
         match &self.original {
-            Some(original) => crate::import_move::copy_new(original, &self.dir, &self.file_name, None),
+            Some(original) => crate::import_move::copy_new(original, &self.dir, &self.file_name, None).map(|(path, _)| path),
             None => self.fetch(fetch),
         }
     }

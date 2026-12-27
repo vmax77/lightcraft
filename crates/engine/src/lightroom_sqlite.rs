@@ -29,7 +29,7 @@ impl FileSource {
         if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
             return Err("SQLite catalog must be a regular file".into());
         }
-        let mut file = File::open(path).map_err(|e| e.to_string())?;
+        let mut file = crate::read_file::open_for_read(path).map_err(|e| e.to_string())?;
         let before = file.metadata().map_err(|e| e.to_string())?;
         if !before.is_file() {
             return Err("SQLite catalog must be a regular file".into());
@@ -84,6 +84,9 @@ fn same_metadata(a: &Metadata, b: &Metadata) -> bool {
 const MAX_PAGE_ID: u32 = 16_777_216;
 const MAX_COLUMNS: usize = 16_384;
 const MAX_ROWS: usize = 1_000_000;
+/// Values one table read may hold (every record is padded to its schema's width, so compact
+/// records of a wide table would otherwise expand far past the encoded-byte limits).
+const MAX_TABLE_VALUES: usize = 64_000_000;
 const MAX_CELLS: usize = 4_000_000;
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 const MAX_TABLE_PAYLOAD: usize = 256 * 1024 * 1024;
@@ -159,14 +162,15 @@ struct WalkState {
     seen: HashSet<u32>,
     rows: usize,
     payload_total: usize,
-    /// [`Database::read_table`]'s bounds on rows and payload kept in memory.
+    values_total: usize,
+    /// [`Database::read_table`]'s bounds on rows, payload and values kept in memory.
     bounded: bool,
     alias: Option<usize>,
 }
 
 impl WalkState {
     fn new(bounded: bool) -> Self {
-        Self { seen: HashSet::new(), rows: 0, payload_total: 0, bounded, alias: None }
+        Self { seen: HashSet::new(), rows: 0, payload_total: 0, values_total: 0, bounded, alias: None }
     }
 }
 
@@ -387,6 +391,10 @@ impl Database {
                         if state.rows >= MAX_ROWS {
                             return Err("SQLite table contains more than one million records".into());
                         }
+                        state.values_total = state.values_total.saturating_add(scan.ncols);
+                        if state.values_total > MAX_TABLE_VALUES {
+                            return Err("SQLite table exceeds the bounded import size (values)".into());
+                        }
                     }
                     let payload = self.payload(&page, at, payload_len)?;
                     let mut values = decode_record(&payload, scan.ncols, scan.keep, self.encoding)?;
@@ -487,6 +495,7 @@ impl Database {
     fn parse_schema(&self) -> Result<SchemaInfo, String> {
         let mut tables = Vec::new();
         let mut aliases = HashMap::new();
+        let mut roots = HashSet::new();
         let mut records = Vec::new();
         let mut state = WalkState::new(true);
         self.walk(&Scan::table(1, 5), &mut state, &mut |_, record| {
@@ -523,7 +532,7 @@ impl Database {
             if column_names.len() > MAX_COLUMNS {
                 continue;
             }
-            if tables.iter().any(|table: &LiveTable| table.rootpage == rootpage) {
+            if !roots.insert(rootpage) {
                 continue;
             }
             if let Some(index) = alias {
@@ -747,6 +756,7 @@ fn parse_create_table(sql: &str) -> Result<(Vec<String>, Option<usize>), String>
     }
     let body = tokens.get(open + 1..close).ok_or("invalid CREATE TABLE column list")?;
     let mut columns = Vec::new();
+    let mut names = HashSet::new();
     let mut alias = None;
     let mut integer_columns = HashSet::new();
     let mut table_primary = None;
@@ -765,7 +775,11 @@ fn parse_create_table(sql: &str) -> Result<(Vec<String>, Option<usize>), String>
                 }
             } else {
                 let name = part.first().and_then(Token::identifier).ok_or("column name is not an identifier")?;
-                if columns.iter().any(|old| old == name) {
+                if columns.len() >= MAX_COLUMNS {
+                    return Err("CREATE TABLE has too many columns".into());
+                }
+                // SQLite column names are ASCII case-insensitive, so "a" and "A" clash
+                if !names.insert(name.to_ascii_lowercase()) {
                     return Err("duplicate SQLite column name".into());
                 }
                 let index = columns.len();

@@ -154,7 +154,8 @@ fn a_copy_is_named_with_the_extension_of_the_original() {
     let d = proxy(&s, ASSET_D);
     let Source::ApplePhotos { library: at, uuid, original } = s.catalog.photo(d).unwrap().source.clone() else { panic!("not a proxy") };
     let source = Source::ApplePhotos { library: at, uuid, original };
-    s.apply_system(lightcraft_catalog::Op::Relink { id: d, file_name: "IMG_0004.HEIC".into(), source, format: Some("HEIC".into()) }).unwrap();
+    s.apply_system(lightcraft_catalog::Op::Relink { id: d, file_name: "IMG_0004.HEIC".into(), source, format: Some("HEIC".into()), kind: None })
+        .unwrap();
     let plan = s.photos_copies(&[d]).unwrap();
     assert_eq!(plan[0].file_name, "IMG_0004.jpg");
     let r = s.execute("applePhotos.edit", &json!({"ids": [d.0]})).unwrap();

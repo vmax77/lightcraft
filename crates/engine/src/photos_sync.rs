@@ -273,12 +273,16 @@ impl Session {
         let changed_since = sync.settings.as_deref() != Some(settings_hash(&p.develop).as_str());
         let current = (*p.develop).clone();
         let mut ops = vec![crate::cmd::missing::relink_op(job.id, &path.to_string_lossy())];
-        if let Op::Relink { format, .. } = &mut ops[0] {
+        if let Op::Relink { format, kind, .. } = &mut ops[0]
+            && !info.format.is_empty()
+        {
             *format = Some(info.format.clone());
+            *kind = (p.kind != info.kind).then_some(info.kind);
         }
-        if let Some(op) = crate::cmd::convert::content_op(job.id, p, (*info).clone()) {
-            ops.push(op);
-        }
+        // (not `content_op`: its relink would name the file this replaces)
+        let format = if info.format.is_empty() { &p.format } else { &info.format };
+        ops.extend(crate::cmd::convert::content_facts_op(job.id, p, format, &info));
+        ops.extend(crate::cmd::convert::reload_wb_op(p, &info, &p.meta.camera, false));
         // Photos' face boxes were placed on the file this replaces (Photos places faces on the
         // original; an edit may crop it): they go; boxes named or found in LightCraft stay
         let from_photos = |r: &lightcraft_meta::Region| r.description.as_deref() == Some(crate::photos_browse::FROM_PHOTOS);
